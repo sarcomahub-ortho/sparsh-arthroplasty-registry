@@ -118,6 +118,12 @@ input.bad,select.bad,textarea.bad{border-color:var(--red)}
 .cpak-cell img{width:100%;max-width:100px;height:auto;mix-blend-mode:multiply;display:block}
 
 .cpak-cell.sel{border-color:var(--blue);background:var(--blue-soft)}
+.dyak-wrap{display:flex;gap:4px;align-items:stretch}
+.dyak-ylab{writing-mode:vertical-rl;transform:rotate(180deg);font-size:11px;font-weight:700;color:var(--muted);text-align:center}
+.dyak{display:grid;grid-template-columns:60px repeat(3,minmax(0,1fr));gap:6px;align-items:stretch;flex:1}
+.dyak .ax{font-size:11px;font-weight:700;color:var(--muted);text-align:center;display:grid;place-items:center}
+.dyak-cell{border:2px solid var(--line);border-radius:10px;padding:10px 2px;text-align:center;font-weight:700;color:var(--muted);background:#fff}
+.dyak-cell.sel{border-color:var(--blue);background:var(--blue-soft);color:var(--blue)}
 .cpak-cell.sug{border-style:dashed;border-color:var(--blue)}
 .suggest{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 
@@ -412,6 +418,17 @@ function cpakIcon(row, col){
   return `<img src="${CPAK_IMG[row * 3 + col]}" alt="" aria-hidden="true">`;
 }
 
+/* ---------- DyAK: Andriollo et al., J Arthroplasty 2026;41(7S1). doi:10.1016/j.arth.2026.03.008
+   robotic HKA in extension and at 90° flexion, each varus (< -3°), neutral (-3° to 3°) or valgus (> 3°) ---------- */
+const DYAK_CAT = ["Varus","Neutral","Valgus"];
+const dyakCat = x => x < -3 ? 0 : x > 3 ? 2 : 1;
+function dyakFrom(e, f){
+  if(e === undefined || e === "" || f === undefined || f === "") return "";
+  return "D" + (dyakCat(Number(e)) * 3 + dyakCat(Number(f)) + 1);
+}
+const dyakDesc = t => { const i = Number(String(t).slice(1)) - 1; return i >= 0 && i < 9 ? DYAK_CAT[Math.floor(i / 3)] + " in extension, " + DYAK_CAT[i % 3].toLowerCase() + " in flexion" : ""; };
+const DYAK_DEG = (() => { const o = []; for(let i = -20; i <= 20; i++) o.push([String(i), i < 0 ? -i + "° varus" : i > 0 ? i + "° valgus" : "0° (straight)"]); return o; })();
+
 /* schematic angle figures (TKA post-op) */
 const FIG_BONE = `stroke="#cfd6e0" stroke-linecap="round"`;
 const FIGS = {
@@ -470,6 +487,7 @@ function sfxField(fd, S, gate){
   const g = Object.assign({}, fd), st = v => stripV(v, S);
   if(fd.n) g.n = fd.n + "__" + S;
   if(fd.mldfa){ g.mldfa = fd.mldfa + "__" + S; g.mpta = fd.mpta + "__" + S; }
+  if(fd.ext){ g.ext = fd.ext + "__" + S; g.flx = fd.flx + "__" + S; }
   const si = fd.showIf;
   if(si || gate) g.showIf = v => (!gate || gate(v)) && (!si || si(st(v)));
   if(typeof fd.o === "function") g.o = v => fd.o(st(v));
@@ -586,7 +604,7 @@ function coveredSides(p){ const c = []; for(let i = 1; i <= preCount(p); i++){ c
 const uncoveredJoints = p => { const c = coveredSides(p); return p.joints.filter(j => !c.includes(j.side)); };
 const hasForms = pid => Object.keys(forms).some(k => k.indexOf(pid + "_") === 0);
 function fuCount(p){ let n = 0; while(forms[p.id + "_postop_" + (n + 1)]) n++; return n; }
-const COUNTED = ["select","number","date","score","cpak"];
+const COUNTED = ["select","number","date","score","cpak"];  /* dyak is derived from its two angles, so it is not counted separately */
 const isFilled = (fd, v) => { const x = v[fd.n]; return Array.isArray(x) ? x.length > 0 : (x !== undefined && x !== null && x !== ""); };
 /* state of one saved form: "none" (not entered) | "partial" | "complete"; also per side for bilateral patients */
 function progress(p, type, n){
@@ -739,7 +757,16 @@ function operativeSchema(pt){
     num("f_op_time", "Total Operative Time, both sides (min)", { min:0, max:900, step:1, ph:"e.g. 150", showIf:sd }),
     num("f_op_ebl", "Estimated Blood Loss, both sides (mL)", { min:0, max:8000, step:1, ph:"e.g. 500", showIf:sd })
   ].concat(sec3.fields);
-  sections.push(mergeSec(J, g1), mergeSec(J, g2), sec3);
+  const g4 = j => { const rob = v => v.f_op_group === "Robotic-assisted", fl = [];
+    if(j.joint === "TKA") [["pre","Before bone cuts"],["post","After final implantation"]].forEach(([k, l]) => fl.push(
+      { t:"label", l, showIf:rob },
+      sel("f_op_dyak_e_" + k, "Robotic HKA in full extension", DYAK_DEG, { trigger:true, half:true, showIf:rob }),
+      sel("f_op_dyak_f_" + k, "Robotic HKA at 90° flexion", DYAK_DEG, { trigger:true, half:true, showIf:rob }),
+      { n:"f_op_dyak_" + k, l:"DyAK type, " + l.toLowerCase(), t:"dyak", ext:"f_op_dyak_e_" + k, flx:"f_op_dyak_f_" + k, showIf:rob }));
+    return { title:"Dynamic Alignment of the Knee (DyAK)", desc:"Robotic cases only. Read the hip-knee-ankle angle on the robot screen without varus or valgus stress. Neutral is 3° varus to 3° valgus.", fields:fl }; };
+  sections.push(mergeSec(J, g1), mergeSec(J, g2));
+  if(J.some(j => j.joint === "TKA")) sections.push(Object.assign(mergeSec(J, g4), { showIf: v => J.some(j => j.joint === "TKA" && v["f_op_group__" + SL(j)] === "Robotic-assisted") }));
+  sections.push(sec3);
   /* make the per-side anaesthesia gate live */
   sections.forEach(sec => sec.fields.forEach(fd => { if(fd.n && /^f_op_anaes__/.test(fd.n)) { const o = fd.showIf; fd.showIf = v => v.f_op_pattern !== PAT_SAME && (!o || o(v)); } }));
   return { title:"Operative Variables", desc:"Surgical execution, approach, implants, robotic platform, analgesia and timing.", steps:[ { label:"Operative variables", sections } ] };
@@ -1077,6 +1104,7 @@ function pdfVal(fd, v){
   if(x === undefined || x === null || x === "" || (Array.isArray(x) && !x.length)) return "";
   if(fd.t === "date") return fmtD(x);
   if(fd.t === "cpak") return "Type " + x;
+  if(fd.t === "dyak") return x + " (" + dyakDesc(x) + ")";
   if(fd.t === "score"){ const ans = v[fd.n + "__ans"], sc = SCORES[fd.calc]; return x + " / " + sc.max + (Array.isArray(ans) ? " (" + scoreResult(fd.calc, ans).band + ")" : ""); }
   if(fd.t === "select"){ const o = (typeof fd.o === "function" ? fd.o(v) : fd.o).find(o => Array.isArray(o) && o[0] === x); return o ? o[1] : String(x); }
   return Array.isArray(x) ? x.join(", ") : String(x);
@@ -1169,7 +1197,7 @@ function fieldsHtml(fields, v){
   const emit = h => { if(card !== null) card += h; else out += h; };
   const flush = () => { if(run.length){ emit(`<div class="two">${run.map(fd => fieldHtml(fd, v)).join("")}</div>`); run = []; } };
   const close = () => { flush(); if(card !== null){ out += `<div class="mcard">${card}</div>`; card = null; } };
-  const ENDS = ["ref","label","cpak","info","action","images","textarea","multi","score"];
+  const ENDS = ["ref","label","cpak","dyak","info","action","images","textarea","multi","score"];
   fields.forEach(fd => {
     if(fd.t === "figure" || fd.t === "guide"){ close(); card = fieldHtml(fd, v); return; }
     if(card !== null && (ENDS.includes(fd.t) || fd.nc)) close();
@@ -1220,6 +1248,13 @@ function fieldHtml(fd, v){
     return `<div class="field"><span class="lbl">${esc(fd.l)} <span class="muted">(${ids.length} of 3)</span></span>${ids.length ? `<div class="imgs">${th}</div>` : ""}
       <div class="imgbtns"><label class="btn${full ? " dis" : ""}">Take photo<input type="file" accept="image/*" capture="environment" data-img="${fd.n}"${full ? " disabled" : ""}></label><label class="btn${full ? " dis" : ""}">From gallery<input type="file" accept="image/*" multiple data-img="${fd.n}"${full ? " disabled" : ""}></label></div>
       <span class="hint">${full ? "Maximum of 3 images reached. Remove one to add another." : "Images are reduced in size automatically" + (SP.on ? " and saved to SharePoint." : ".")}</span></div>`;
+  }
+  if(fd.t === "dyak"){
+    const ty = dyakFrom(v[fd.ext], v[fd.flx]); v[fd.n] = ty;
+    let g = `<span></span>` + DYAK_CAT.map(c => `<span class="ax">${c}</span>`).join("");
+    for(let r = 0; r < 3; r++){ g += `<span class="ax">${DYAK_CAT[r]}</span>`; for(let c = 0; c < 3; c++){ const t = "D" + (r * 3 + c + 1); g += `<span class="dyak-cell${ty === t ? " sel" : ""}">${t}</span>`; } }
+    return `<div class="field"><span class="lbl">${esc(fd.l)}</span><div class="dyak-wrap"><span class="ax dyak-ylab">Extension</span><div><span class="ax" style="display:block;margin-left:64px">90° flexion</span><div class="dyak">${g}</div></div></div>
+      <span class="hint">${ty ? `<b>${ty}</b>: ${esc(dyakDesc(ty))}. Set automatically from the two angles above.` : "Choose both angles above and the type is set automatically."}</span></div>`;
   }
   if(fd.t === "cpak"){
     const sug = fd.mldfa && v[fd.mldfa] !== undefined && v[fd.mldfa] !== "" && v[fd.mpta] !== undefined && v[fd.mpta] !== "" ? cpakFrom(v[fd.mldfa], v[fd.mpta]) : null;
