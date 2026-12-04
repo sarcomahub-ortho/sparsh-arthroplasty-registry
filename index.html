@@ -633,7 +633,7 @@ const hasForms = pid => Object.keys(forms).some(k => k.indexOf(pid + "_") === 0)
 function fuCount(p){ let n = 0; while(forms[p.id + "_postop_" + (n + 1)]) n++; return n; }
 const COUNTED = ["select","number","date","score","cpak"];
 /* questions added in December 2026: forms last saved before then are not marked incomplete for lacking them */
-const V2_SINCE = "2026-12-05";
+const V2_SINCE = "2026-12-04T16:30:00Z"; // go-live: forms last saved before this are not marked partial for the new fields
 const V2_FIELDS = /^f_(pre_cordeg|pre_ead|op_dyak|op_def|im_vas0|im_bowel|im_urine|im_flex|im_lag|im_walk|im_stairs|im_sit|post_cx)/;  /* dyak is derived from its two angles, so it is not counted separately */
 const isFilled = (fd, v) => { const x = v[fd.n]; return Array.isArray(x) ? x.length > 0 : (x !== undefined && x !== null && x !== ""); };
 /* state of one saved form: "none" (not entered) | "partial" | "complete"; also per side for bilateral patients */
