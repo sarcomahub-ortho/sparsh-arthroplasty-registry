@@ -764,7 +764,30 @@ function operativeSchema(pt){
       sel("f_op_dyak_f_" + k, "Robotic HKA at 90° flexion", DYAK_DEG, { trigger:true, half:true, showIf:rob }),
       { n:"f_op_dyak_" + k, l:"DyAK type, " + l.toLowerCase(), t:"dyak", ext:"f_op_dyak_e_" + k, flx:"f_op_dyak_f_" + k, showIf:rob }));
     return { title:"Dynamic Alignment of the Knee (DyAK)", desc:"Robotic cases only. Read the hip-knee-ankle angle on the robot screen without varus or valgus stress. Neutral is 3° varus to 3° valgus.", fields:fl }; };
+  /* varus / valgus correction: the deformity comes from the latest pre-op form for that side, or is asked here when pre-op has none */
+  const preVal = (k) => { for(let i = preCount(pt); i >= 1; i--){ const x = (forms[preKey(pt, i)] || {}).values || {}; if(x[k]) return x[k]; } return ""; };
+  const g5 = j => { if(j.joint !== "TKA") return { title:"Deformity correction", fields:[] };
+    const cor = preVal("f_pre_coronal__" + SL(j)), def = v => cor || v.f_op_def, isVar = v => def(v) === "Varus", isVal = v => def(v) === "Valgus", any = v => isVar(v) || isVal(v);
+    const fl = cor ? [ { t:"info", fn: () => "Pre-op deformity: " + cor + "." } ] : [ sel("f_op_def", "Coronal deformity (not recorded in pre-op)", ["Varus","Valgus","Neutral"], { trigger:true }) ];
+    return { title:"Deformity correction", desc:"Releases and bone work used to correct the deformity.", fields: fl.concat([
+      { t:"label", l:"Varus knee", showIf:isVar },
+      sel("f_op_va_osteo", "Medial osteophytes removed", yn, { showIf:isVar }),
+      multi("f_op_va_rel", "Medial release done (select all used)", ["None needed","Deep MCL","Posteromedial capsule / semimembranosus","Superficial MCL pie-crusting","Superficial MCL distal release","Pes anserinus"], { showIf:isVar }),
+      sel("f_op_va_mro", "Medial reduction osteotomy", ["No","Yes"], { trigger:true, showIf:isVar }),
+      sel("f_op_va_mrosz", "Medial reduction osteotomy size (mm)", ["2","4","6","8","10"], { showIf: v => isVar(v) && v.f_op_va_mro === "Yes" }),
+      sel("f_op_va_pcl", "PCL", ["Retained","Recessed","Sacrificed"], { showIf:isVar }),
+      { t:"label", l:"Valgus knee", showIf:isVal },
+      sel("f_op_vl_osteo", "Lateral osteophytes removed", yn, { showIf:isVal }),
+      multi("f_op_vl_rel", "Lateral release done (select all used)", ["None needed","Posterolateral capsule","Iliotibial band pie-crusting","Iliotibial band release (Gerdy's)","Popliteus","LCL","Biceps femoris"], { showIf:isVal }),
+      sel("f_op_vl_leo", "Lateral epicondylar sliding osteotomy", ["No","Yes"], { showIf:isVal }),
+      sel("f_op_vl_lrr", "Lateral retinacular release (patella)", ["No","Yes"], { showIf:isVal }),
+      { t:"label", l:"Flexion deformity", showIf:any },
+      sel("f_op_fc_post", "Posterior capsule release / posterior osteophyte removal", yn, { showIf:any }),
+      sel("f_op_fc_distal", "Extra distal femoral cut", ["None","2 mm","4 mm"], { showIf:any }),
+      sel("f_op_fc_gastroc", "Gastrocnemius release", yn, { showIf:any })
+    ]) }; };
   sections.push(mergeSec(J, g1), mergeSec(J, g2));
+  if(J.some(j => j.joint === "TKA")) sections.push(mergeSec(J.filter(j => j.joint === "TKA"), g5));
   if(J.some(j => j.joint === "TKA")) sections.push(Object.assign(mergeSec(J, g4), { showIf: v => J.some(j => j.joint === "TKA" && v["f_op_group__" + SL(j)] === "Robotic-assisted") }));
   sections.push(sec3);
   /* make the per-side anaesthesia gate live */
