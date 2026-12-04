@@ -118,6 +118,12 @@ input.bad,select.bad,textarea.bad{border-color:var(--red)}
 .cpak-cell img{width:100%;max-width:100px;height:auto;mix-blend-mode:multiply;display:block}
 
 .cpak-cell.sel{border-color:var(--blue);background:var(--blue-soft)}
+.dyak-wrap{display:flex;gap:4px;align-items:stretch}
+.dyak-ylab{writing-mode:vertical-rl;transform:rotate(180deg);font-size:11px;font-weight:700;color:var(--muted);text-align:center}
+.dyak{display:grid;grid-template-columns:60px repeat(3,minmax(0,1fr));gap:6px;align-items:stretch;flex:1}
+.dyak .ax{font-size:11px;font-weight:700;color:var(--muted);text-align:center;display:grid;place-items:center}
+.dyak-cell{border:2px solid var(--line);border-radius:10px;padding:10px 2px;text-align:center;font-weight:700;color:var(--muted);background:#fff}
+.dyak-cell.sel{border-color:var(--blue);background:var(--blue-soft);color:var(--blue)}
 .cpak-cell.sug{border-style:dashed;border-color:var(--blue)}
 .suggest{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 
@@ -222,7 +228,7 @@ table.ans td:last-child{text-align:right;font-weight:700;padding-left:10px;white
 </head>
 <body>
 <div id="app"></div>
-<footer class="foot"><span class="kn"><span class="a">Sparsh</span> <span class="b">Hospital</span></span><span>Academic prototype · data stays in this browser · not for clinical use</span><a href="https://www.sparshhospital.com" target="_blank" rel="noopener">sparshhospital.com</a></footer>
+<footer class="foot"><span class="kn"><span class="a">Sparsh</span> <span class="b">Hospital</span></span><span id="footnote">Academic prototype · data stays in this browser · not for clinical use</span><a href="https://www.sparshhospital.com" target="_blank" rel="noopener">sparshhospital.com</a></footer>
 <div id="modal"></div>
 <div id="printout"></div>
 <div id="toast" hidden></div>
@@ -412,6 +418,18 @@ function cpakIcon(row, col){
   return `<img src="${CPAK_IMG[row * 3 + col]}" alt="" aria-hidden="true">`;
 }
 
+/* ---------- DyAK: Andriollo et al., J Arthroplasty 2026;41(7S1). doi:10.1016/j.arth.2026.03.008
+   robotic HKA in extension and at 90° flexion, each varus (< -3°), neutral (-3° to 3°) or valgus (> 3°) ---------- */
+const DYAK_CAT = ["Varus","Neutral","Valgus"];
+const dyakCat = x => x < -3 ? 0 : x > 3 ? 2 : 1;
+function dyakFrom(e, f){
+  if(e === undefined || e === "" || f === undefined || f === "") return "";
+  return "D" + (dyakCat(Number(f)) * 3 + dyakCat(Number(e)) + 1);
+}
+/* grid as published: columns = rHKA in extension, rows = rHKA at 90° flexion */
+const dyakDesc = t => { const i = Number(String(t).slice(1)) - 1; return i >= 0 && i < 9 ? DYAK_CAT[i % 3] + " in extension, " + DYAK_CAT[Math.floor(i / 3)].toLowerCase() + " in flexion" : ""; };
+const DYAK_DEG = (() => { const o = []; for(let i = -20; i <= 20; i++) o.push([String(i), i < 0 ? -i + "° varus" : i > 0 ? i + "° valgus" : "0° (straight)"]); return o; })();
+
 /* schematic angle figures (TKA post-op) */
 const FIG_BONE = `stroke="#cfd6e0" stroke-linecap="round"`;
 const FIGS = {
@@ -433,18 +451,39 @@ function promSection(prefix, joint){
   else { f.push(score(prefix + "ohs", "ohs"), score(prefix + "hhs", "hhs")); }
   return { tint:"prom", title:"Patient-Reported Outcome Measures", desc:"Tap a score to open its questionnaire. The total fills in automatically.", fields: f };
 }
-function tkaClinical(p){
-  return { tint:"clin", title:"Clinical", desc:"Examination findings", fields:[
-    sel(p + "coronal", "Coronal plane deformity", ["Neutral","Varus","Valgus"], { trigger:true }),
-    sel(p + "defmag", "Deformity magnitude (degrees)", R(-30, 60)),
-    sel(p + "defcorr", "Deformity correctable", ["Fully correctable","Partially correctable","Fixed"]),
-    sel(p + "mcl", "MCL status (valgus stress at 20 to 30° flexion)", LAX, { showIf: v => v[p + "coronal"] === "Varus" }),
-    sel(p + "lcl", "LCL status (varus stress at 20 to 30° flexion)", LAX, { showIf: v => v[p + "coronal"] === "Valgus" }),
-    sel(p + "sag", "Sagittal plane deformity (degrees)", R(-30, 60)),
-    sel(p + "flex", "Knee flexion up to (degrees)", R(0, 140))
+/* coronal deformity in one signed value: + varus, - valgus. Older records kept Varus/Valgus and the size apart; they are folded in when opened (see migrateCoronal) */
+const signedDeg = (a, b, pos, neg) => R(a, b).map(x => [x, +x > 0 ? "+" + x + "° " + pos : +x < 0 ? x + "° " + neg : "0° (neutral)"]);
+const withCur = (list, k) => v => v[k] !== undefined && v[k] !== "" && !list.some(o => o[0] === String(v[k])) ? list.concat([[String(v[k]), String(v[k]) + "°"]]).sort((a, b) => a[0] - b[0]) : list;
+const COR_DEG = signedDeg(-60, 60, "varus", "valgus");
+const corCat = (v, p) => { const x = v[p + "cordeg"]; if(x === undefined || x === "") return v[p + "coronal"] || ""; return +x > 0 ? "Varus" : +x < 0 ? "Valgus" : "Neutral"; };
+function migrateCoronal(v){
+  Object.keys(v).forEach(k => { const m = /^(f_pre_|f_post_)coronal(__[RL])?$/.exec(k); if(!m) return;
+    const sfx = m[2] || "", dk = m[1] + "cordeg" + sfx; if(v[dk] !== undefined && v[dk] !== "") return;
+    const mag = Math.abs(Number(v[m[1] + "defmag" + sfx])), has = v[m[1] + "defmag" + sfx] !== undefined && v[m[1] + "defmag" + sfx] !== "";
+    if(v[k] === "Neutral") v[dk] = "0"; else if(has && (v[k] === "Varus" || v[k] === "Valgus")) v[dk] = String(v[k] === "Valgus" ? -mag : mag); });
+  Object.keys(v).forEach(k => { if(/^f_op_kneetype(__[RL])?$/.test(k) && v[k] === "Ultra-congruent (UC)") v[k] = "Cruciate-substituting / Ultra-congruent (CS/UC)"; });
+}
+const SKIN = ["Normal","Previous surgical scar","Thin / atrophic","Eczematous","Psoriatic","Venous stasis changes / varicose veins","Healed sinus or previous infection","Active infection / ulcer"];
+function eadSection(p){
+  const yes = v => v[p + "ead"] === "Yes";
+  return { title:"Extra-articular deformity", fields:[
+    sel(p + "ead", "Extra-articular deformity", ["No","Yes"], { trigger:true }),
+    sel(p + "eadplane", "Plane", ["Coronal","Sagittal","Both"], { trigger:true, showIf:yes }),
+    sel(p + "eadcor", "Coronal deformity (degrees)", COR_DEG, { showIf: v => yes(v) && /Coronal|Both/.test(v[p + "eadplane"] || "") }),
+    sel(p + "eadsag", "Sagittal deformity (degrees)", signedDeg(-60, 60, "procurvatum", "recurvatum"), { showIf: v => yes(v) && /Sagittal|Both/.test(v[p + "eadplane"] || "") })
   ]};
 }
-function thaClinical(p){
+function tkaClinical(p, pre){
+  return { tint:"clin", title:"Clinical", desc:"Examination findings", fields:[
+    sel(p + "cordeg", "Coronal plane deformity (degrees)", withCur(COR_DEG, p + "cordeg"), { trigger:true, hint:"Positive = varus, negative = valgus, 0 = neutral." }),
+    sel(p + "defcorr", "Deformity correctable", ["Fully correctable","Partially correctable","Fixed"]),
+    sel(p + "mcl", "MCL status (valgus stress at 20 to 30° flexion)", LAX, { showIf: v => corCat(v, p) === "Varus" }),
+    sel(p + "lcl", "LCL status (varus stress at 20 to 30° flexion)", LAX, { showIf: v => corCat(v, p) === "Valgus" }),
+    sel(p + "sag", "Sagittal plane deformity (degrees)", R(-30, 60), { hint:"Positive = fixed flexion deformity, negative = hyperextension (recurvatum)." }),
+    sel(p + "flex", "Knee flexion up to (degrees)", R(0, 140))
+  ].concat(pre ? [ multi(p + "skin", "Skin condition (select all that apply)", SKIN) ] : [])};
+}
+function thaClinical(p, pre){
   const rom = (k, l, a, b) => sel(p + "rom_" + k, l + " (" + a + " to " + b + "°)", R(a, b), { half:true });
   return { tint:"clin", title:"Clinical", desc:"Examination findings", fields:[
     num(p + "truelld", "True LLD (mm)", { min:-100, max:150, step:1 }),
@@ -452,7 +491,7 @@ function thaClinical(p){
     rom("flex", "Flexion", 0, 140), rom("ext", "Extension", -60, 20), rom("abd", "Abduction", -30, 60),
     rom("add", "Adduction", -60, 30), rom("er", "External rotation", -35, 45), rom("ir", "Internal rotation", -45, 35),
     sel(p + "abductor", "Abductor power (MRC 0-5)", R(0, 5, 1))
-  ]};
+  ].concat(pre ? [ multi(p + "skin", "Skin condition (select all that apply)", SKIN) ] : [])};
 }
 const romGrid = true;
 
@@ -470,6 +509,7 @@ function sfxField(fd, S, gate){
   const g = Object.assign({}, fd), st = v => stripV(v, S);
   if(fd.n) g.n = fd.n + "__" + S;
   if(fd.mldfa){ g.mldfa = fd.mldfa + "__" + S; g.mpta = fd.mpta + "__" + S; }
+  if(fd.ext){ g.ext = fd.ext + "__" + S; g.flx = fd.flx + "__" + S; }
   const si = fd.showIf;
   if(si || gate) g.showIf = v => (!gate || gate(v)) && (!si || si(st(v)));
   if(typeof fd.o === "function") g.o = v => fd.o(st(v));
@@ -526,19 +566,23 @@ function preopSchema(pt){
         sel(p + "protrusion", "Protrusion", ["Yes","No"])
       ]};
   return { title:"Pre-Op Status" + (pt.n > 1 ? " (assessment " + pt.n + ")" : ""), desc:"Pre-operative scores, radiographic measurements and clinical findings.", steps:[
-    { label:"Pre-op assessment", sections:[ ].concat(all.length > 1 ? [ { title:"Sides covered by this assessment", desc:"Untick a side to record it as a separate assessment later, for example a second knee operated weeks or months afterwards.", fields:[ multi("f_pre_sides", "Sides", all.map(j => j.side), { hideLabel:true, trigger:true }) ] } ] : [], [ { title:"Date of assessment", fields:[ { n:"f_pre_date", l:"Date of assessment", t:"date", hideLabel:true } ] }, promFor(pt, p), mergeSec(J, radio), mergeSec(J, j => j.joint === "TKA" ? tkaClinical(p) : thaClinical(p)), mergeSec(J, () => xraySec("f_pre_xray", "X-ray images")) ])}
+    { label:"Pre-op assessment", sections:[ ].concat(all.length > 1 ? [ { title:"Sides covered by this assessment", desc:"Untick a side to record it as a separate assessment later, for example a second knee operated weeks or months afterwards.", fields:[ multi("f_pre_sides", "Sides", all.map(j => j.side), { hideLabel:true, trigger:true }) ] } ] : [], [ { title:"Date of assessment", fields:[ { n:"f_pre_date", l:"Date of assessment", t:"date", hideLabel:true } ] }, promFor(pt, p), mergeSec(J, radio), mergeSec(J, j => j.joint === "TKA" ? tkaClinical(p, true) : thaClinical(p, true)), mergeSec(J, () => eadSection(p)), mergeSec(J, () => xraySec("f_pre_xray", "X-ray images")) ])}
   ]};
 }
 const opDates = c => (c.joints || []).map(j => ({ j, d: fvals(c.pid + "_operative")["f_op_date__" + SL(j)] || "" }));
 const FU1_NOTE = " (minimum 3 months required)";
+/* follow-up 1 is the 3-month visit; later ones name their visit (6 months, 1 year...) and keep their numbers in storage */
+const FU_LATER = ["6 months","1 year","2 years","3 years","5 years","10 years","Other"];
+const fuVisit = (pid, n) => (forms[pid + "_postop_" + n] || {}).values ? forms[pid + "_postop_" + n].values.f_post_visit : "";
+const fuTitle = (n, vis) => n === 1 ? "Post-Op 3 months" + FU1_NOTE : vis && vis !== "Other" ? "Post-Op " + vis : "Post-Op Follow-up " + n;
 function postopSchema(pt){
   const p = "f_post_", J = pt.joints;
-  const dateSec = { title:"Date of assessment", fields:[
-    { n:p + "date", l:"Date of assessment", t:"date", hideLabel:true, trigger:true,
+  const dateSec = { title:(pt.n || 1) > 1 ? "Visit and date" : "Date of assessment", fields:((pt.n || 1) > 1 ? [ sel(p + "visit", "Which follow-up visit is this?", FU_LATER, { trigger:true }) ] : []).concat([
+    { n:p + "date", l:"Date of assessment", t:"date", hideLabel:(pt.n || 1) === 1, trigger:true,
       minDate: c => opDates(c).map(x => x.d).filter(Boolean).sort()[0] || "", minMsg:"Follow-up cannot be before the first surgery date." },
     { t:"info", fn:(v, c) => { if(!v.f_post_date) return ""; const out = opDates(c).filter(x => x.d && daysBetween(x.d, v.f_post_date) >= 0).map(x => { const d = daysBetween(x.d, v.f_post_date); return x.j.side + ": about " + (Math.round(d / 30.44 * 10) / 10) + " months (" + d + " days) after surgery"; });
       const early = (pt.n || 1) === 1 && opDates(c).some(x => x.d && daysBetween(x.d, v.f_post_date) >= 0 && daysBetween(x.d, v.f_post_date) < 91);
-      return out.length ? out.join(". ") + "." + (early ? " Follow-up 1 should be at least 3 months after surgery." : "") : "Surgery dates are entered in the operative form."; } } ] };
+      return out.length ? out.join(". ") + "." + (early ? " The 3-month visit should be at least 3 months after surgery." : "") : "Surgery dates are entered in the operative form."; } } ]) };
   const radio = j => j.joint === "TKA" ? { tint:"radio", title:"Radiographic", desc:"Measured on X-ray", fields:[
         { t:"figure" },
         num(p + "hka", "HKA Angle (°)", { step:.1, min:150, max:210 }),
@@ -567,8 +611,9 @@ function postopSchema(pt){
         sel(p + "hipcentre", "Hip centre position", ["Normal","High","Lateralized"]),
         sel(p + "protrusion", "Protrusion", ["Yes","No"])
       ]};
-  return { title:"Post-Op Follow-up " + (pt.n || 1) + ((pt.n || 1) === 1 ? FU1_NOTE : ""), desc:"Follow-up scores, radiographic measurements and clinical findings.", steps:[
-    { label:"Post-op assessment", sections:[ dateSec, promFor(pt, p), mergeSec(J, radio), mergeSec(J, j => j.joint === "TKA" ? tkaClinical(p) : thaClinical(p)), mergeSec(J, () => xraySec("f_post_xray", "X-ray images")) ]}
+  const first = (pt.n || 1) === 1;
+  return { title:fuTitle(pt.n || 1, ui.form && ui.form.v ? ui.form.v.f_post_visit : fuVisit(pt.pid, pt.n || 1)), desc:"Follow-up scores, radiographic measurements and clinical findings" + (first ? ", and complications since the 6-week visit." : "."), steps:[
+    { label:"Post-op assessment", sections:[ dateSec, promFor(pt, p), mergeSec(J, radio), mergeSec(J, j => j.joint === "TKA" ? tkaClinical(p) : thaClinical(p)), mergeSec(J, () => xraySec("f_post_xray", "X-ray images")) ].concat(first ? cxSections(J, "f_post_", "Any complication since the 6-week visit?") : []) }
   ]};
 }
 /* ---------- helpers ---------- */
@@ -587,19 +632,23 @@ const uncoveredJoints = p => { const c = coveredSides(p); return p.joints.filter
 const hasForms = pid => Object.keys(forms).some(k => k.indexOf(pid + "_") === 0);
 function fuCount(p){ let n = 0; while(forms[p.id + "_postop_" + (n + 1)]) n++; return n; }
 const COUNTED = ["select","number","date","score","cpak"];
+/* questions added in December 2026: forms last saved before then are not marked incomplete for lacking them */
+const V2_SINCE = "2026-12-04T16:30:00Z"; // go-live: forms last saved before this are not marked partial for the new fields
+const V2_FIELDS = /^f_(pre_cordeg|pre_ead|op_dyak|op_def|im_vas0|im_bowel|im_urine|im_flex|im_lag|im_walk|im_stairs|im_sit|post_cx)/;  /* dyak is derived from its two angles, so it is not counted separately */
 const isFilled = (fd, v) => { const x = v[fd.n]; return Array.isArray(x) ? x.length > 0 : (x !== undefined && x !== null && x !== ""); };
 /* state of one saved form: "none" (not entered) | "partial" | "complete"; also per side for bilateral patients */
 function progress(p, type, n){
   const rec = forms[formKey(p, type, n)];
   if(!rec) return { state:"none", sides:{} };
-  const v = rec.values || {}, sf = ui.form, sc = ui.ctx;
+  const v = Object.assign({}, rec.values || {}), sf = ui.form, sc = ui.ctx; migrateCoronal(v);
+  const old = (rec.updatedAt || "") < V2_SINCE;
   const c = ctxOf(p); c.n = n || 1; c.sel = rec.sides || v.f_pre_sides; ui.form = null; ui.ctx = c;
   let schema; try{ schema = FORM_META[type].schema(c); } finally { ui.form = sf; ui.ctx = sc; }
   const g = { _:{ n:0, f:0 }, R:{ n:0, f:0 }, L:{ n:0, f:0 } }; let opt = 0;
   schema.steps.forEach(st => st.sections.forEach(sec => fieldsOf(sec, v).forEach(fd => {
     if(!fd.n || fd.n === "f_pre_sides") return;
     const fl = isFilled(fd, v), m = /__([RL])$/.exec(fd.n), k = m ? m[1] : "_";
-    if(COUNTED.includes(fd.t) && !fd.opt){ g[k].n++; if(fl) g[k].f++; } else if(fl) opt++;
+    if(COUNTED.includes(fd.t) && !fd.opt && !(old && V2_FIELDS.test(fd.n))){ g[k].n++; if(fl) g[k].f++; } else if(fl) opt++;
   })));
   const draft = rec.status !== "submitted", N = g._.n + g.R.n + g.L.n, F = g._.f + g.R.f + g.L.f;
   let state = N > 0 ? (F === N ? "complete" : (F === 0 && opt === 0 ? "none" : "partial")) : (opt > 0 ? "complete" : "none");
@@ -630,7 +679,7 @@ function summaryOf(p){ const op = fvals(p.id + "_operative"), grp = {}; p.joints
 function statusOf(p){
   if(lazy(p)) return p.sum.st;
   let st = "Registered";
-  ["preop","operative","immediate","postop","complications"].forEach(t => { const x = typeState(p, t); if(x === "complete") st = FORM_META[t].status; else if(x === "partial") st = FORM_META[t].t + " (partial)"; });
+  ["preop","operative","immediate","fu2w","fu6w","postop","complications"].forEach(t => { const x = typeState(p, t); if(x === "complete") st = FORM_META[t].status; else if(x === "partial") st = FORM_META[t].t + " (partial)"; });
   return st;
 }
 function pairInfo(v){
@@ -692,7 +741,7 @@ function operativeSchema(pt){
     ];
     return { title:"Implant details", desc:"Size lists follow the implant system chosen", fields: tka ? sysFields.concat([
       sel("f_op_dpknee", "DePuy Synthes knee design", ["PFC Sigma","Attune","Other DePuy Synthes knee"], { trigger:true, showIf: v => v.f_op_implant === "DePuy Synthes" }),
-      sel("f_op_kneetype", "Knee type", ["Cruciate-retaining (CR)","Posterior-stabilized (PS)","Ultra-congruent (UC)","Constrained condylar (CCK)","Rotating hinge"]),
+      sel("f_op_kneetype", "Knee type", ["Cruciate-retaining (CR)","Posterior-stabilized (PS)","Cruciate-substituting / Ultra-congruent (CS/UC)","Medial pivot (MP)","Constrained condylar (CCK)","Rotating hinge"]),
       sel("f_op_fix", "Fixation", ["Cemented","Hybrid (cemented tibia, uncemented femur)","Uncemented"], { trigger:true }),
       sel("f_op_cementtype", "Type of cement", CEMENT_TYPES, { showIf: v => v.f_op_fix === "Cemented" || /^Hybrid/.test(v.f_op_fix || "") }),
       sel("f_op_bearing", "Bearing", ["Fixed bearing","Mobile bearing"]),
@@ -739,33 +788,89 @@ function operativeSchema(pt){
     num("f_op_time", "Total Operative Time, both sides (min)", { min:0, max:900, step:1, ph:"e.g. 150", showIf:sd }),
     num("f_op_ebl", "Estimated Blood Loss, both sides (mL)", { min:0, max:8000, step:1, ph:"e.g. 500", showIf:sd })
   ].concat(sec3.fields);
-  sections.push(mergeSec(J, g1), mergeSec(J, g2), sec3);
+  const g4 = j => { const rob = v => v.f_op_group === "Robotic-assisted", fl = [];
+    if(j.joint === "TKA") [["pre","Before bone cuts"],["post","After final implantation"]].forEach(([k, l]) => fl.push(
+      { t:"label", l, showIf:rob },
+      sel("f_op_dyak_e_" + k, "Robotic HKA in full extension", DYAK_DEG, { trigger:true, half:true, showIf:rob }),
+      sel("f_op_dyak_f_" + k, "Robotic HKA at 90° flexion", DYAK_DEG, { trigger:true, half:true, showIf:rob }),
+      { n:"f_op_dyak_" + k, l:"DyAK type, " + l.toLowerCase(), t:"dyak", ext:"f_op_dyak_e_" + k, flx:"f_op_dyak_f_" + k, showIf:rob }));
+    return { title:"Dynamic Alignment of the Knee (DyAK)", desc:"Robotic cases only. Read the hip-knee-ankle angle on the robot screen without varus or valgus stress. Neutral is 3° varus to 3° valgus.", fields:fl }; };
+  /* varus / valgus correction: the deformity comes from the latest pre-op form for that side, or is asked here when pre-op has none */
+  const preVal = (k) => { for(let i = preCount(pt); i >= 1; i--){ const x = (forms[preKey(pt, i)] || {}).values || {}; if(x[k]) return x[k]; } return ""; };
+  const g5 = j => { if(j.joint !== "TKA") return { title:"Soft tissue and bony releases", fields:[] };
+    const cor = (x => corCat(x, "f_pre_"))({ f_pre_cordeg: preVal("f_pre_cordeg__" + SL(j)), f_pre_coronal: preVal("f_pre_coronal__" + SL(j)) }), def = v => cor || v.f_op_def, isVar = v => def(v) === "Varus", isVal = v => def(v) === "Valgus";
+    const fl = cor ? [ { t:"info", fn: () => "Pre-op deformity: " + cor + "." } ] : [ sel("f_op_def", "Coronal deformity (not recorded in pre-op)", ["Varus","Valgus","Neutral"], { trigger:true }) ];
+    return { title:"Soft tissue and bony releases", desc:"Tick every step used to correct the deformity.", fields: fl.concat([
+      multi("f_op_va_rel", "Varus knee: steps used", ["Osteophytes only","Deep MCL","Posteromedial capsule","Superficial MCL (pie-crusting or release)","Medial reduction osteotomy","Posterior capsule","Extra distal femoral cut","Gastrocnemius"], { showIf:isVar }),
+      multi("f_op_vl_rel", "Valgus knee: steps used", ["Osteophytes only","Posterolateral capsule","Iliotibial band","Popliteus","LCL","Lateral epicondylar osteotomy","Posterior capsule","Extra distal femoral cut","Gastrocnemius"], { showIf:isVal })
+    ]) }; };
+  sections.push(mergeSec(J, g1), mergeSec(J, g2));
+  if(J.some(j => j.joint === "TKA")) sections.push(mergeSec(J.filter(j => j.joint === "TKA"), g5));
+  const s4 = mergeSec(J, g4);  /* side headings only for the sides done robotically */
+  s4.fields.forEach(fd => { if(fd.t === "label" && fd.side){ const S = J.find(j => sideLab(j) === fd.l); if(S) fd.showIf = v => v["f_op_group__" + SL(S)] === "Robotic-assisted" && S.joint === "TKA"; } });
+  if(J.some(j => j.joint === "TKA")) sections.push(Object.assign(s4, { showIf: v => J.some(j => j.joint === "TKA" && v["f_op_group__" + SL(j)] === "Robotic-assisted") }));
+  sections.push(sec3);
   /* make the per-side anaesthesia gate live */
   sections.forEach(sec => sec.fields.forEach(fd => { if(fd.n && /^f_op_anaes__/.test(fd.n)) { const o = fd.showIf; fd.showIf = v => v.f_op_pattern !== PAT_SAME && (!o || o(v)); } }));
   return { title:"Operative Variables", desc:"Surgical execution, approach, implants, robotic platform, analgesia and timing.", steps:[ { label:"Operative variables", sections } ] };
 }
+/* shared early-recovery questions: discharge, 2 weeks, 6 weeks, and the follow-up complication log */
+const WALK_DIST = ["Within the room","Within the house (up to 50 m)","50 to 200 m","200 to 500 m","More than 500 m"];
+const AMB = ["Independent, no aid","Walking stick","Crutches","Walker","Wheelchair / bed-bound"];
+const STAIRS = ["Not attempted","Unable","With support (rail or person)","Independent"];
+const SIT_TIME = ["Under 15 minutes","15 to 30 minutes","30 to 60 minutes","More than 60 minutes"];
+const WOUND = ["Healed","Healing well","Serous discharge","Redness / superficial infection","Wound dehiscence","Deep infection suspected"];
+const romFields = (p, joint) => joint === "TKA"
+  ? [ sel(p + "flex", "Knee flexion up to (degrees)", R(0, 140), { half:true }), sel(p + "lag", "Extensor lag (degrees)", R(0, 30), { half:true }) ]
+  : [ sel(p + "flex", "Hip flexion up to (degrees)", R(0, 120)) ];
+const mobFields = (p, amb) => [ sel(p + "walk", "Walking distance", WALK_DIST) ].concat(amb ? [ sel(p + "amb", "Ambulatory status", AMB) ] : [], [ sel(p + "stairs", "Climbing stairs", STAIRS) ]);
+function cxSections(J, p, q){
+  const yes = v => v[p + "cx"] === "Yes";
+  const local = mergeSec(J, j => ({ title:"Local complications", desc:"Select all that apply", fields:[ multi(p + "cxlocal", "Local complications", CX_LOCAL.concat(CX_LOCAL_JOINT[j.joint] || []), { hideLabel:true }) ] }), yes);
+  local.showIf = yes;
+  return [ { title:"Complications", fields:[ sel(p + "cx", q, ["No","Yes"], { trigger:true }) ] }, local,
+    { title:"Systemic complications", desc:"Select all that apply", showIf:yes, fields:[ multi(p + "cxsys", "Systemic complications", CX_SYSTEMIC, { hideLabel:true }), { n:p + "cxother", l:"Other complication / details", t:"text" } ] } ];
+}
+const FU_EARLY = { fu2w:["2 weeks", 7, 28], fu6w:["6 weeks", 29, 70] };
+function earlySchema(pt, type){
+  const [lab, lo, hi] = FU_EARLY[type], p = "f_" + type + "_", J = pt.joints, two = type === "fu2w";
+  const dateSec = { title:"Date of visit", fields:[
+    { n:p + "date", l:"Date of visit", t:"date", hideLabel:true, trigger:true,
+      minDate: c => opDates(c).map(x => x.d).filter(Boolean).sort()[0] || "", minMsg:"The visit cannot be before the surgery date." },
+    { t:"info", fn:(v, c) => { if(!v[p + "date"]) return ""; const out = opDates(c).filter(x => x.d && daysBetween(x.d, v[p + "date"]) >= 0).map(x => { const d = daysBetween(x.d, v[p + "date"]); return x.j.side + ": " + d + " days (" + (Math.round(d / 7 * 10) / 10) + " weeks) after surgery" + (d < lo || d > hi ? ", outside the usual " + lab + " window" : ""); });
+      return out.length ? out.join(". ") + "." : "Surgery dates are entered in the operative form."; } } ] };
+  const side = mergeSec(J, j => ({ tint:"clin", title:"Examination", fields: (two ? [ sel(p + "wound", "Wound status", WOUND) ] : []).concat(romFields(p, j.joint)) }));
+  return { title:"Post-Op " + lab, desc:(two ? "Wound, " : "") + "range of motion, mobility, pain and complications at " + lab + ".", steps:[
+    { label:"Post-op " + lab, sections:[ dateSec, side,
+      { title:"Mobility and pain", fields: mobFields(p, true).concat([ sel(p + "vas", "Pain score, VAS (0-10)", R(0, 10, 1)) ]) } ].concat(cxSections(J, p, "Any complication since surgery?")) }
+  ]};
+}
 function immediateSchema(pt){
   const J = pt.joints, same = J.length > 1 && patternOf(pt.patient) === PAT_SAME;
   const flds = () => [
+    num("f_im_vas0", "VAS Pain Score: POD0, day of surgery (0-10)", { min:0, max:10, step:1, ph:"0 = No pain, 10 = Severe" }),
     num("f_im_vas1", "VAS Pain Score: POD1 (0-10)", { min:0, max:10, step:1, ph:"0 = No pain, 10 = Severe" }),
     num("f_im_vas2", "VAS Pain Score: POD2 (0-10)", { min:0, max:10, step:1, ph:"0 = No pain, 10 = Severe" }),
     num("f_im_amb", "Time to Ambulate (hours post-closure)", { min:0, max:240, step:.5, ph:"e.g. 18.5" }),
     num("f_im_los", "Length of Stay (days)", { min:0, max:60, step:.5, ph:"e.g. 3.0" })
   ];
   const sec1 = same ? { title:"Immediate Postoperative Period", desc:"Same-day bilateral surgery: enter once for both sides.", fields: flds() }
-    : mergeSec(J, () => ({ title:"Immediate Postoperative Period", desc:"Pain management on POD1/POD2 and early mobilization", fields: flds() }));
+    : mergeSec(J, () => ({ title:"Immediate Postoperative Period", desc:"Pain scores from the day of surgery to POD2, and early mobilisation", fields: flds() }));
   return { title:"Immediate Post-Op", desc:"Immediate postoperative clinical parameters, VAS pain scores, ambulation and stay length.", steps:[
     { label:"Immediate Postoperative Period", sections:[ sec1,
-      { title:"Post op analgesia used", desc:"Select all that apply", fields:[ multi("f_im_analgesia", "Post op analgesia used", ANALGESIA, { hideLabel:true }) ] } ]}
+      { title:"Post op analgesia used", desc:"Select all that apply", fields:[ multi("f_im_analgesia", "Post op analgesia used", ANALGESIA, { hideLabel:true }) ] },
+      { title:"Bowel and bladder", fields:[ sel("f_im_bowel", "Bowels opened", ["Day 0","Day 1","Day 2","After day 2"]), sel("f_im_urine", "Urine retention", ["No","Yes"]) ] },
+      Object.assign(mergeSec(J, j => ({ title:"Before discharge", desc:"Assessment on the day of discharge", fields: romFields("f_im_", j.joint) })), { title:"Before discharge", desc:"Assessment on the day of discharge" }),
+      { title:"Mobility at discharge", fields: mobFields("f_im_", false).concat([ sel("f_im_sit", "Sitting tolerance", SIT_TIME) ]) } ]}
   ]};
 }
 function complicationsSchema(pt){
   const J = pt.joints, yes = v => v.f_cx_any === "Yes";
   const local = mergeSec(J, j => ({ title:"Local complications", desc:"Select all that apply", fields:[ multi("f_cx_local", "Local complications", CX_LOCAL.concat(CX_LOCAL_JOINT[j.joint] || []), { hideLabel:true }) ] }), yes);
   local.showIf = yes;
-  return { title:"Complications", desc:"Log any intra-op or post-op complications up to final follow-up.", steps:[
+  return { title:"Complications after 3 months", desc:"Complications up to 3 months are recorded at the 2-week, 6-week and 3-month visits. Use this form for anything after that, or for an intra-operative complication.", steps:[
     { label:"Complication Events & Log", sections:[
-      { title:"Complications", fields:[ sel("f_cx_any", "Any complication up to the latest follow-up?", ["No","Yes"], { trigger:true }) ] },
+      { title:"Complications", fields:[ sel("f_cx_any", "Any complication after the 3-month visit, or during surgery?", ["No","Yes"], { trigger:true }) ] },
       local,
       { title:"Systemic complications", desc:"Select all that apply", showIf: yes, fields:[ multi("f_cx_sys", "Systemic complications", CX_SYSTEMIC, { hideLabel:true }) ] },
       { title:"Details", showIf: yes, fields:[
@@ -785,12 +890,14 @@ const ANAES = ["Spinal","General","Epidural","Combined spinal-epidural","General
 const FORM_META = {
   preop: { schema: preopSchema, status:"Pre-Op Completed", t:"Pre-Op Status", d:"Pre-operative scores, radiographic measurements and clinical findings." },
   operative: { schema: operativeSchema, status:"Operative Completed", t:"Operative Variables", d:"Surgical execution, approach, implants, robotic platform, antibiotics and timing." },
-  immediate: { schema: immediateSchema, status:"Immediate Post-Op", t:"Immediate Post-Op", d:"VAS pain scores, post-op analgesia, ambulation and length of stay." },
+  immediate: { schema: immediateSchema, status:"Immediate Post-Op", t:"Immediate Post-Op", d:"VAS pain scores, analgesia, bowel and bladder, and findings before discharge." },
+  fu2w: { schema: pt => earlySchema(pt, "fu2w"), status:"2-week visit", t:"Post-Op 2 weeks", d:"Wound, range of motion, mobility, pain and complications." },
+  fu6w: { schema: pt => earlySchema(pt, "fu6w"), status:"6-week visit", t:"Post-Op 6 weeks", d:"Range of motion, mobility, pain and complications." },
   postop: { schema: postopSchema, status:"Post-Op Followup", t:"Post-Op Status", d:"Follow-up scores, radiographic measurements and clinical findings." },
-  complications: { schema: complicationsSchema, status:"Complications Logged", t:"Complications", d:"Local complications of each joint and systemic complications." },
+  complications: { schema: complicationsSchema, status:"Complications Logged", t:"Complications after 3 months", d:"Anything after the 3-month visit, or during surgery." },
   notes: { schema: notesSchema, status:"Notes Recorded", t:"Study Notes", d:"General study observations, protocol deviations, or investigator comments." }
 };
-const FORM_ORDER = ["preop","operative","immediate","postop","complications","notes"];
+const FORM_ORDER = ["preop","operative","immediate","fu2w","fu6w","postop","complications","notes"];
 
 /* ---------- helpers ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -814,9 +921,9 @@ function toast(msg){ const t = $("#toast"); t.textContent = msg; t.hidden = fals
 
 /* ---------- data ---------- */
 const SEED = [
-  { id:"1000000001", uhid:"1000000001", name:"Demo Patient A", site:"Infantry Road", dob:"1962-04-12", gender:"Male", height:165, weight:74, comorbidities:["Hypertension","Osteoporosis"], comorbidityOther:"", contra:"", contraYear:"", createdAt:"2026-08-15T10:00:00.000Z", status:"Registered", sample:true,
+  { id:"1000000001", uhid:"1000000001", name:"Demo Patient A", phone:"9800000001", pincode:"560001", email:"", site:"Infantry Road", dob:"1962-04-12", gender:"Male", height:165, weight:74, comorbidities:["Hypertension","Osteoporosis"], comorbidityOther:"", contra:"", contraYear:"", createdAt:"2026-08-15T10:00:00.000Z", status:"Registered", sample:true,
     joints:[ { jid:"1000000001-R-TKA", joint:"TKA", side:"Right", diagnosis:"Primary osteoarthritis", diagnosisGroup:"Primary OA" }, { jid:"1000000001-L-TKA", joint:"TKA", side:"Left", diagnosis:"Primary osteoarthritis", diagnosisGroup:"Primary OA" } ] },
-  { id:"1000000002", uhid:"1000000002", name:"Demo Patient B", site:"Hennur", dob:"1955-09-28", gender:"Male", height:178, weight:92, comorbidities:["Type 2 diabetes mellitus","Hypertension"], comorbidityOther:"", contra:"No", contraYear:"", createdAt:"2026-09-01T14:30:00.000Z", status:"Registered", sample:true,
+  { id:"1000000002", uhid:"1000000002", name:"Demo Patient B", phone:"9800000002", pincode:"560002", email:"", site:"Hennur", dob:"1955-09-28", gender:"Male", height:178, weight:92, comorbidities:["Type 2 diabetes mellitus","Hypertension"], comorbidityOther:"", contra:"No", contraYear:"", createdAt:"2026-09-01T14:30:00.000Z", status:"Registered", sample:true,
     joints:[ { jid:"1000000002-L-THA", joint:"THA", side:"Left", diagnosis:"AVN: steroid-induced", diagnosisGroup:"Osteonecrosis (AVN)" } ] }
 ];
 
@@ -824,7 +931,7 @@ const SEED = [
 const SPC = { client:"02f403f0-155c-425b-8c31-67ce6ee596f3", tenant:"efff7c7a-31b6-4950-a5c7-e341c44ef1a8", host:"shivaorthopaedic.sharepoint.com", site:"/sites/SPARSHArthroplastyRegistry", list:"Registry Data", scopes:["User.Read","Sites.ReadWrite.All"] };
 const SP = { on:/\.github\.io$/.test(location.hostname) && !/[?&]sp=0/.test(location.search), pca:null, acct:null, siteId:null, listId:null, snap:{}, fl:new Set(), dirty:false, busy:false, again:false, timer:null, ready:false, err:"" };
 let patients, forms;
-if(SP.on){ patients = []; forms = {}; }
+if(SP.on){ patients = []; forms = {}; const fn = document.getElementById("footnote"); if(fn) fn.textContent = "SPARSH Arthroplasty Registry · entries are saved to the hospital SharePoint site"; }
 else { patients = ls.get(KEY_P, null); if(!Array.isArray(patients)){ patients = SEED; ls.set(KEY_P, patients); }
   forms = ls.get(KEY_F, {}); if(!forms || typeof forms !== "object") forms = {}; }
 const savePatients = () => SP.on ? spQueue() : ls.set(KEY_P, patients);
@@ -845,6 +952,7 @@ function route(){
   if(SP.on && !SP.ready) return;
   if(demoOver()) return viewDemoOver();
   const h = location.hash.replace(/^#/, "") || "/patients";
+  if(ui.form && ui.form.hash && location.hash !== ui.form.hash){ leaveForm(); ui.form = null; }
   if(!signed && h !== "/login"){ location.hash = "#/login"; return; }
   const parts = h.split("/").filter(Boolean);
   closeModal();
@@ -898,10 +1006,10 @@ function viewDemoOver(){
 
 function statusChip(s){
   s = s || "Registered";
-  const cls = /Pre-Op/.test(s) ? "" : /Immediate|Followup|Operative/.test(s) ? "green" : /Complication/.test(s) ? "amber" : "grey";
+  const cls = /Pre-Op/.test(s) ? "" : /Immediate|Followup|Operative|visit/.test(s) ? "green" : /Complication/.test(s) ? "amber" : "grey";
   return `<span class="chip ${cls}">${esc(s)}</span>`;
 }
-const searchText = p => [p.uhid, p.name, p.site, statusOf(p)].concat(p.joints.map(j => [jlab(j), JOINTS[j.joint], j.diagnosis, j.diagnosisGroup].join(" "))).join(" ").toLowerCase();
+const searchText = p => [p.uhid, p.name, p.phone, p.site, statusOf(p)].concat(p.joints.map(j => [jlab(j), JOINTS[j.joint], j.diagnosis, j.diagnosisGroup].join(" "))).join(" ").toLowerCase();
 function viewList(){
   ui.reg = null; ui.errors = {};
   const q = ui.search.trim().toLowerCase();
@@ -915,7 +1023,7 @@ function viewList(){
       <div class="card stat"><span class="eyebrow">Post-op follow-ups complete</span><b>${post}</b></div>
     </div>
     <div class="actions"><button class="btn outline" data-act="update">Update Patient</button><a class="btn primary" href="#/patients/new" style="text-decoration:none;display:inline-grid;place-items:center">+ New Patient</a></div>
-    <input class="search" id="search" type="search" placeholder="Search by UHID, name, centre, side or joint..." value="${esc(ui.search)}" aria-label="Search patients">
+    <input class="search" id="search" type="search" placeholder="Search by UHID, name, phone, centre or joint..." value="${esc(ui.search)}" aria-label="Search patients">
     <div class="grid2" id="plist">${listCards(list)}</div>
     ${hasSample ? `<p class="muted center">Sample patients are shown for demonstration. <button class="linkbtn" data-act="clearsample">Remove sample patients</button></p>` : ""}
   </div>`, false);
@@ -944,8 +1052,8 @@ const CONTRA = ["No","Yes: TKA","Yes: THA"];
 function viewReg(p){
   if(!ui.reg || ui.reg.editId !== (p ? p.id : null)){
     ui.reg = { editId: p ? p.id : null, v: p
-      ? { site:p.site, uhid:p.uhid, name:p.name || "", dob:p.dob, gender:p.gender, height:p.height || "", weight:p.weight || "", comorb:(p.comorbidities || []).slice(), comorbOther:p.comorbidityOther || "", contra:p.contra || "", contraYear:p.contraYear || "", joints:p.joints.map(j => ({ jid:j.jid, joint:j.joint, side:j.side, diagnosis:j.diagnosis })) }
-      : { site:"", uhid:"", name:"", dob:"", gender:"", height:"", weight:"", comorb:[], comorbOther:"", contra:"", contraYear:"", joints:[ { joint:"", side:"", diagnosis:"" } ] } };
+      ? { site:p.site, uhid:p.uhid, name:p.name || "", pincode:p.pincode || "", phone:p.phone || "", email:p.email || "", dob:p.dob, gender:p.gender, height:p.height || "", weight:p.weight || "", comorb:(p.comorbidities || []).slice(), comorbOther:p.comorbidityOther || "", contra:p.contra || "", contraYear:p.contraYear || "", joints:p.joints.map(j => ({ jid:j.jid, joint:j.joint, side:j.side, diagnosis:j.diagnosis })) }
+      : { site:"", uhid:"", name:"", pincode:"", phone:"", email:"", dob:"", gender:"", height:"", weight:"", comorb:[], comorbOther:"", contra:"", contraYear:"", joints:[ { joint:"", side:"", diagnosis:"" } ] } };
     ui.errors = {};
   }
   drawReg();
@@ -972,6 +1080,12 @@ function drawReg(){
     <div class="field"><label for="r_site">Participating Centre</label><select id="r_site" data-r="site"><option value="">Select hospital centre...</option>${CENTRES.map(c => `<option${v.site === c ? " selected" : ""}>${esc(c)}</option>`).join("")}</select></div>
     <div class="field"><label for="r_uhid">UHID (10 digits)</label><input id="r_uhid" type="text" inputmode="numeric" maxlength="10" data-r="uhid" value="${esc(v.uhid)}" placeholder="10-digit UHID" autocomplete="off" class="${e.uhid ? "bad" : ""}">${e.uhid ? `<span class="err">${e.uhid}</span>` : ""}</div>
     <div class="field"><label for="r_name">Patient name (optional)</label><input id="r_name" type="text" data-r="name" value="${esc(v.name || "")}" placeholder="Helps when searching" autocomplete="off"></div>
+    <span class="eyebrow" style="margin-top:8px">Contact details</span>
+    <div class="two">
+      <div class="field"><label for="r_pin">Pincode</label><input id="r_pin" type="text" inputmode="numeric" maxlength="6" data-r="pincode" value="${esc(v.pincode)}" placeholder="6 digits" autocomplete="off" class="${e.pincode ? "bad" : ""}">${e.pincode ? `<span class="err">${e.pincode}</span>` : ""}</div>
+      <div class="field"><label for="r_ph">Phone</label><input id="r_ph" type="text" inputmode="tel" maxlength="10" data-r="phone" value="${esc(v.phone)}" placeholder="10-digit mobile" autocomplete="off" class="${e.phone ? "bad" : ""}">${e.phone ? `<span class="err">${e.phone}</span>` : ""}</div>
+    </div>
+    <div class="field"><label for="r_em">Email (optional)</label><input id="r_em" type="email" inputmode="email" data-r="email" value="${esc(v.email)}" placeholder="name@example.com" autocomplete="off" class="${e.email ? "bad" : ""}">${e.email ? `<span class="err">${e.email}</span>` : ""}</div>
     <span class="eyebrow" style="margin-top:8px">Joint(s) to be replaced</span>
     ${v.joints.map((x, i) => jrowHtml(x, i, v, e)).join("")}
     ${single ? `<button type="button" class="btn" data-act="rjadd">+ Add the other side (bilateral)</button>
@@ -999,6 +1113,9 @@ function validateReg(){
   const u = v.uhid.trim();
   if(!/^\d{10}$/.test(u)) e.uhid = "Enter the 10-digit UHID, digits only.";
   else if(patients.find(p => p.uhid === u && p.id !== ui.reg.editId)) e.uhid = "This UHID is already registered.";
+  if(!/^[1-9]\d{5}$/.test(String(v.pincode || "").trim())) e.pincode = "Enter the 6-digit pincode.";
+  if(!/^\d{10}$/.test(String(v.phone || "").trim())) e.phone = "Enter the 10-digit phone number.";
+  if(String(v.email || "").trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.email.trim())) e.email = "Check the email address.";
   v.joints.forEach((r, i) => { if(!r.joint) e["j" + i] = "Select the procedure."; else if(!r.side) e["j" + i] = "Select the side."; });
   if(v.joints.length === 2 && v.joints[0].side && v.joints[0].side === v.joints[1].side) e.j1 = "Both joints cannot be on the same side.";
   const a = ageOf(v.dob);
@@ -1012,7 +1129,7 @@ function commitReg(){
   const v = ui.reg.v, bm = bmiOf(v.height, v.weight), single = v.joints.length === 1;
   const data = { uhid:v.uhid.trim(), site:v.site, dob:v.dob, gender:v.gender, height:v.height === "" ? null : Number(v.height), weight:v.weight === "" ? null : Number(v.weight), bmi:bm ? bm.v : null, bmiCategory:bm ? bm.c : "", comorbidities:v.comorb.slice(), comorbidityOther:v.comorbOther.trim(),
     contra: single ? v.contra : "", contraYear: single && /^Yes/.test(v.contra) ? v.contraYear : "" };
-  data.name = v.name.trim();
+  data.name = v.name.trim(); data.pincode = String(v.pincode || "").trim(); data.phone = String(v.phone || "").trim(); data.email = String(v.email || "").trim();
   const mk = id => v.joints.map(r => ({ jid: id + "-" + r.side[0] + "-" + r.joint, joint:r.joint, side:r.side, diagnosis:r.diagnosis, diagnosisGroup:groupOf(r.joint, r.diagnosis) })).sort((a, b) => a.side === "Right" ? -1 : 1);
   const old = ui.reg.editId, nid = data.uhid;
   if(old){
@@ -1044,13 +1161,17 @@ function preRows(p){
   if(un.length) h += `<a class="btn primary" style="text-decoration:none;text-align:center" href="#/patients/${p.id}/forms/preop/${cnt + 1}">+ Add new pre-op assessment (${esc(un.map(jlab).join(" + "))})</a>`;
   return h;
 }
+function earlyRow(p, type){
+  const d = fvals(p.id + "_" + type)[ "f_" + type + "_date" ];
+  return tlRow(p, type, 1, null, d ? fmtD(d) : FORM_META[type].d);
+}
 function viewTimeline(p){
   const two = p.joints.length > 1, pat = two ? patternOf(p) : "", op = fvals(p.id + "_operative"), cnt = fuCount(p);
   let fu = "";
   for(let i = 1; i <= Math.max(1, cnt); i++){
     const d = fvals(p.id + "_postop_" + i).f_post_date;
     const mo = d ? p.joints.map(j => { const od = op["f_op_date__" + SL(j)], x = od ? daysBetween(od, d) : -1; return x >= 0 ? j.side + " " + (Math.round(x / 30.44 * 10) / 10) + " mo" : ""; }).filter(Boolean).join(" · ") : "";
-    fu += tlRow(p, "postop", i, "Post-Op Follow-up " + i + (i === 1 ? FU1_NOTE : ""), d ? fmtD(d) + (mo ? " · " + mo : "") : FORM_META.postop.d);
+    fu += tlRow(p, "postop", i, fuTitle(i, fuVisit(p.id, i)), d ? fmtD(d) + (mo ? " · " + mo : "") : FORM_META.postop.d);
   }
   app.innerHTML = shell(`<div class="wrap narrow stack">
     <a class="linkbtn" href="#/patients" style="align-self:flex-start;padding-left:0">← Back to Patients List</a>
@@ -1064,8 +1185,8 @@ function viewTimeline(p){
     </div>
     <h2>Patient Timeline</h2>
     <div class="legend"><span class="stt st-c">✓ Completed</span><span class="stt st-p">◐ Partially completed</span><span class="stt st-n">○ Not entered</span></div>
-    ${preRows(p)}${tlRow(p, "operative")}${tlRow(p, "immediate")}${fu}
-    ${cnt >= 1 ? `<a class="btn" style="text-decoration:none;text-align:center" href="#/patients/${p.id}/forms/postop/${cnt + 1}">+ Add another follow-up</a>` : ""}
+    ${preRows(p)}${tlRow(p, "operative")}${tlRow(p, "immediate")}${earlyRow(p, "fu2w")}${earlyRow(p, "fu6w")}${fu}
+    ${cnt >= 1 ? `<a class="btn" style="text-decoration:none;text-align:center" href="#/patients/${p.id}/forms/postop/${cnt + 1}">+ Add a later follow-up (6 months, 1 year, 2 years...)</a>` : ""}
     ${tlRow(p, "complications")}${tlRow(p, "notes")}
   </div>`, false);
 }
@@ -1077,14 +1198,15 @@ function pdfVal(fd, v){
   if(x === undefined || x === null || x === "" || (Array.isArray(x) && !x.length)) return "";
   if(fd.t === "date") return fmtD(x);
   if(fd.t === "cpak") return "Type " + x;
+  if(fd.t === "dyak") return x + " (" + dyakDesc(x) + ")";
   if(fd.t === "score"){ const ans = v[fd.n + "__ans"], sc = SCORES[fd.calc]; return x + " / " + sc.max + (Array.isArray(ans) ? " (" + scoreResult(fd.calc, ans).band + ")" : ""); }
   if(fd.t === "select"){ const o = (typeof fd.o === "function" ? fd.o(v) : fd.o).find(o => Array.isArray(o) && o[0] === x); return o ? o[1] : String(x); }
   return Array.isArray(x) ? x.join(", ") : String(x);
 }
 function pdfForm(p, type, n, title){
   const rec = forms[formKey(p, type, n)]; if(!rec) return "";
-  const v = rec.values || {}, sf = ui.form, sc = ui.ctx, c = ctxOf(p); c.n = n || 1; c.sel = rec.sides || v.f_pre_sides; ui.form = null; ui.ctx = c;
-  let h = "";
+  const v = Object.assign({}, rec.values || {}), sf = ui.form, sc = ui.ctx, c = ctxOf(p); c.n = n || 1; c.sel = rec.sides || v.f_pre_sides; ui.form = null; ui.ctx = c;
+  migrateCoronal(v); let h = "";
   try{
     FORM_META[type].schema(c).steps.forEach(st => st.sections.forEach(sec => {
       let rows = "", side = "";
@@ -1104,12 +1226,12 @@ function printPatient(p){
   const row = (l, x) => x ? `<tr><td>${esc(l)}</td><td>${esc(x)}</td></tr>` : "";
   const com = (p.comorbidities || []).concat(p.comorbidityOther ? [p.comorbidityOther] : []).join(", ");
   let h = `<h1>SPARSH Arthroplasty Registry: patient record</h1><p class="pmeta">UHID ${esc(p.uhid)}${p.name ? " · " + esc(p.name) : ""} · printed ${esc(fmtD(todayStr()))}</p>
-    <h2>Patient details</h2><table>${row("UHID", p.uhid)}${row("Name", p.name)}${row("Centre", p.site)}${row("Date of birth", fmtD(p.dob))}${row("Age", ageOf(p.dob) != null ? ageOf(p.dob) + " yrs" : "")}${row("Gender", p.gender)}${row("Height (cm)", p.height)}${row("Weight (kg)", p.weight)}${row("BMI", (b => b ? b.v + " (" + b.c + ")" : "")(bmiOf(p.height, p.weight)))}${row("Comorbidities", com)}
+    <h2>Patient details</h2><table>${row("UHID", p.uhid)}${row("Name", p.name)}${row("Centre", p.site)}${row("Phone", p.phone)}${row("Pincode", p.pincode)}${row("Email", p.email)}${row("Date of birth", fmtD(p.dob))}${row("Age", ageOf(p.dob) != null ? ageOf(p.dob) + " yrs" : "")}${row("Gender", p.gender)}${row("Height (cm)", p.height)}${row("Weight (kg)", p.weight)}${row("BMI", (b => b ? b.v + " (" + b.c + ")" : "")(bmiOf(p.height, p.weight)))}${row("Comorbidities", com)}
     ${p.joints.map(j => row(jlab(j), (j.diagnosis || "diagnosis not entered") + (j.diagnosisGroup ? " (" + j.diagnosisGroup + ")" : ""))).join("")}
     ${p.contra && p.contra !== "No" ? row("Earlier arthroplasty on the opposite side", p.contra.replace("Yes: ", "") + (p.contraYear ? " (" + p.contraYear + ")" : "")) : ""}</table>`;
   const pc = preCount(p); for(let i = 1; i <= pc; i++) h += pdfForm(p, "preop", i, "Pre-Op Status" + (pc > 1 ? " (assessment " + i + ")" : ""));
-  h += pdfForm(p, "operative", 1, FORM_META.operative.t) + pdfForm(p, "immediate", 1, FORM_META.immediate.t);
-  const fc = fuCount(p); for(let i = 1; i <= fc; i++) h += pdfForm(p, "postop", i, "Post-Op Follow-up " + i);
+  h += pdfForm(p, "operative", 1, FORM_META.operative.t) + pdfForm(p, "immediate", 1, FORM_META.immediate.t) + pdfForm(p, "fu2w", 1, FORM_META.fu2w.t) + pdfForm(p, "fu6w", 1, FORM_META.fu6w.t);
+  const fc = fuCount(p); for(let i = 1; i <= fc; i++) h += pdfForm(p, "postop", i, fuTitle(i, fuVisit(p.id, i)).replace(FU1_NOTE, ""));
   h += pdfForm(p, "complications", 1, FORM_META.complications.t) + pdfForm(p, "notes", 1, FORM_META.notes.t);
   h += `<p class="pfoot">Confidential patient information. Saved on this device only; the registry copy stays in SharePoint.</p>`;
   $("#printout").innerHTML = h;
@@ -1125,6 +1247,8 @@ function viewForm(p, type, n){
   if(!ui.form || ui.form.key !== key){
     const saved = forms[key];
     ui.form = { key, pid:p.id, type, n:n || 1, step:0, v: saved ? JSON.parse(JSON.stringify(saved.values)) : {}, prefilled:null };
+    migrateCoronal(ui.form.v);
+    if(type === "postop" && n > 1 && !saved) ui.form.v.f_post_visit = FU_LATER[Math.min(n - 2, FU_LATER.length - 2)];
     if(type === "preop"){
       if(saved && saved.sides) ui.form.v.f_pre_sides = saved.sides.slice();
       else if(!saved){ const un = uncoveredJoints(p).map(j => j.side); ui.form.v.f_pre_sides = (n > 1 && un.length ? un : p.joints.map(j => j.side)); }
@@ -1133,9 +1257,14 @@ function viewForm(p, type, n){
       const has = {}; p.joints.forEach(j => { const S = SL(j); has[S] = Object.keys(saved.values).some(k => k.endsWith("__" + S) && saved.values[k] !== "" && !(Array.isArray(saved.values[k]) && !saved.values[k].length)); });
       const hv = p.joints.map(j => has[SL(j)]); if(hv.some(Boolean) && !hv.every(Boolean)) ui.form.prefilled = has;
     }
-    ui.errors = {};
+    ui.errors = {}; ui.form.hash = location.hash; ui.form.snap = JSON.stringify(ui.form.v);
   }
   drawForm();
+}
+/* leaving a form with unsaved entries keeps them as a draft instead of losing them */
+function leaveForm(){
+  const f = ui.form; if(!f || f.snap === undefined || JSON.stringify(f.v) === f.snap) return;
+  saveForm(false); f.snap = JSON.stringify(f.v); toast("Unsaved entries kept as a draft. Open the form and tap Submit Form to finish.");
 }
 function schemaOf(f){
   ui.form = ui.form || f; const p = getP(f.pid), c = ctxOf(p); c.n = f.n; c.sel = f.v.f_pre_sides; ui.ctx = c;
@@ -1150,7 +1279,7 @@ function secBody(sec, v){
 }
 function drawForm(){
   const f = ui.form, p = getP(f.pid), schema = schemaOf(f), step = schema.steps[f.step], n = schema.steps.length;
-  schema.steps.forEach(st => st.sections.forEach(sec => sec.fields.forEach(fd => { if(typeof fd.o === "function" && f.v[fd.n] && !fd.o(f.v).includes(f.v[fd.n])) delete f.v[fd.n]; })));
+  schema.steps.forEach(st => st.sections.forEach(sec => sec.fields.forEach(fd => { if(typeof fd.o === "function" && f.v[fd.n] && !fd.o(f.v).some(o => (Array.isArray(o) ? o[0] : o) === f.v[fd.n])) delete f.v[fd.n]; })));
   const last = f.step === n - 1;
   app.innerHTML = shell(`<div class="wrap narrow stack">
     <div class="card stack"><div class="tl"><div class="t"><h1>${schema.title}</h1><span class="sid">UHID ${esc(p.uhid)}${p.name ? " · " + esc(p.name) : ""}</span></div><span class="chip grey">${esc(p.joints.map(jlab).join(" + "))}</span></div>
@@ -1169,7 +1298,7 @@ function fieldsHtml(fields, v){
   const emit = h => { if(card !== null) card += h; else out += h; };
   const flush = () => { if(run.length){ emit(`<div class="two">${run.map(fd => fieldHtml(fd, v)).join("")}</div>`); run = []; } };
   const close = () => { flush(); if(card !== null){ out += `<div class="mcard">${card}</div>`; card = null; } };
-  const ENDS = ["ref","label","cpak","info","action","images","textarea","multi","score"];
+  const ENDS = ["ref","label","cpak","dyak","info","action","images","textarea","multi","score"];
   fields.forEach(fd => {
     if(fd.t === "figure" || fd.t === "guide"){ close(); card = fieldHtml(fd, v); return; }
     if(card !== null && (ENDS.includes(fd.t) || fd.nc)) close();
@@ -1220,6 +1349,13 @@ function fieldHtml(fd, v){
     return `<div class="field"><span class="lbl">${esc(fd.l)} <span class="muted">(${ids.length} of 3)</span></span>${ids.length ? `<div class="imgs">${th}</div>` : ""}
       <div class="imgbtns"><label class="btn${full ? " dis" : ""}">Take photo<input type="file" accept="image/*" capture="environment" data-img="${fd.n}"${full ? " disabled" : ""}></label><label class="btn${full ? " dis" : ""}">From gallery<input type="file" accept="image/*" multiple data-img="${fd.n}"${full ? " disabled" : ""}></label></div>
       <span class="hint">${full ? "Maximum of 3 images reached. Remove one to add another." : "Images are reduced in size automatically" + (SP.on ? " and saved to SharePoint." : ".")}</span></div>`;
+  }
+  if(fd.t === "dyak"){
+    const ty = dyakFrom(v[fd.ext], v[fd.flx]); if((v[fd.n] || "") !== ty) v[fd.n] = ty;
+    let g = `<span></span>` + DYAK_CAT.map(c => `<span class="ax">${c}</span>`).join("");
+    for(let r = 0; r < 3; r++){ g += `<span class="ax">${DYAK_CAT[r]}</span>`; for(let c = 0; c < 3; c++){ const t = "D" + (r * 3 + c + 1); g += `<span class="dyak-cell${ty === t ? " sel" : ""}">${t}</span>`; } }
+    return `<div class="field"><span class="lbl">${esc(fd.l)}</span><div class="dyak-wrap"><span class="ax dyak-ylab">rHKA at 90° flexion</span><div><span class="ax" style="display:block;margin-left:64px">rHKA in extension</span><div class="dyak">${g}</div></div></div>
+      <span class="hint">${ty ? `<b>${ty}</b>: ${esc(dyakDesc(ty))}. Set automatically from the two angles above.` : "Choose both angles above and the type is set automatically."}</span></div>`;
   }
   if(fd.t === "cpak"){
     const sug = fd.mldfa && v[fd.mldfa] !== undefined && v[fd.mldfa] !== "" && v[fd.mpta] !== undefined && v[fd.mpta] !== "" ? cpakFrom(v[fd.mldfa], v[fd.mpta]) : null;
@@ -1388,8 +1524,8 @@ document.addEventListener("click", ev => {
     /* forms */
     case "imgrm": { const f = ui.form, a2 = (f.v[t.dataset.f] || []).slice(); a2.splice(+t.dataset.i, 1); f.v[t.dataset.f] = a2; const y = window.scrollY; drawForm(); window.scrollTo(0, y); break; }
     case "imgview": { const id2 = (ui.form.v[t.dataset.f] || [])[+t.dataset.i]; $("#modal").innerHTML = `<div class="overlay"><div class="sheet viewer">${IMG[id2] ? `<img src="${IMG[id2]}" alt="X-ray image">` : `<p class="muted">${xrGet(ui.form.pid, id2) ? "Loading from SharePoint… close and reopen in a moment." : "Image not available on this device."}</p>`}<button class="btn" data-act="cclose">Close</button></div></div>`; document.body.style.overflow = "hidden"; break; }
-    case "fback": { const f = ui.form; if(f.step > 0){ f.step--; ui.errors = {}; drawForm(); window.scrollTo(0, 0); } else { ui.form = null; location.hash = "#/patients/" + f.pid; } break; }
-    case "fdraft": toast(saveForm(false) ? "Draft saved on this device" : "Not saved: this browser is out of storage"); break;
+    case "fback": { const f = ui.form; if(f.step > 0){ f.step--; ui.errors = {}; drawForm(); window.scrollTo(0, 0); } else { leaveForm(); ui.form = null; location.hash = "#/patients/" + f.pid; } break; }
+    case "fdraft": { const ok = saveForm(false); ui.form.snap = JSON.stringify(ui.form.v); toast(ok ? (SP.on ? "Draft saved" : "Draft saved on this device") : "Not saved: this browser is out of storage"); break; }
     case "fnext": { const f = ui.form, schema = schemaOf(f);
       if(!validateStep(schema, f.step)){ drawForm(); const b = $(".err"); if(b) b.scrollIntoView({ block:"center" }); break; }
       if(f.step < schema.steps.length - 1){ f.step++; ui.errors = {}; drawForm(); window.scrollTo(0, 0); }
@@ -1415,7 +1551,7 @@ document.addEventListener("input", ev => {
   const t = ev.target;
   if(t.dataset.rom !== undefined) return updRom();
   if(t.dataset.r){ /* registration text/number inputs */
-    if(t.dataset.r === "uhid"){ const x = t.value.replace(/\D/g, "").slice(0, 10); if(x !== t.value) t.value = x; }
+    if(t.dataset.r === "uhid" || t.dataset.r === "phone" || t.dataset.r === "pincode"){ const x = t.value.replace(/\D/g, "").slice(0, t.dataset.r === "pincode" ? 6 : 10); if(x !== t.value) t.value = x; }
     ui.reg.v[t.dataset.r] = t.value;
     if(t.dataset.r === "dob"){ const a = ageOf(t.value); $("#agehint").textContent = a != null && a >= 0 ? "Age: " + a + " years" : ""; }
     if(t.dataset.r === "height" || t.dataset.r === "weight"){ const bm = bmiOf(ui.reg.v.height, ui.reg.v.weight); $("#bmi").textContent = bm ? "BMI " + bm.v + " (" + bm.c + ")" : "BMI will be calculated automatically when Height & Weight are entered."; }
