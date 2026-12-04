@@ -228,7 +228,7 @@ table.ans td:last-child{text-align:right;font-weight:700;padding-left:10px;white
 </head>
 <body>
 <div id="app"></div>
-<footer class="foot"><span class="kn"><span class="a">Sparsh</span> <span class="b">Hospital</span></span><span>Academic prototype · data stays in this browser · not for clinical use</span><a href="https://www.sparshhospital.com" target="_blank" rel="noopener">sparshhospital.com</a></footer>
+<footer class="foot"><span class="kn"><span class="a">Sparsh</span> <span class="b">Hospital</span></span><span id="footnote">Academic prototype · data stays in this browser · not for clinical use</span><a href="https://www.sparshhospital.com" target="_blank" rel="noopener">sparshhospital.com</a></footer>
 <div id="modal"></div>
 <div id="printout"></div>
 <div id="toast" hidden></div>
@@ -478,7 +478,7 @@ function tkaClinical(p, pre){
     sel(p + "defcorr", "Deformity correctable", ["Fully correctable","Partially correctable","Fixed"]),
     sel(p + "mcl", "MCL status (valgus stress at 20 to 30° flexion)", LAX, { showIf: v => corCat(v, p) === "Varus" }),
     sel(p + "lcl", "LCL status (varus stress at 20 to 30° flexion)", LAX, { showIf: v => corCat(v, p) === "Valgus" }),
-    sel(p + "sag", "Sagittal plane deformity (degrees)", R(-30, 60)),
+    sel(p + "sag", "Sagittal plane deformity (degrees)", R(-30, 60), { hint:"Positive = fixed flexion deformity, negative = hyperextension (recurvatum)." }),
     sel(p + "flex", "Knee flexion up to (degrees)", R(0, 140))
   ].concat(pre ? [ multi(p + "skin", "Skin condition (select all that apply)", SKIN) ] : [])};
 }
@@ -570,16 +570,18 @@ function preopSchema(pt){
 }
 const opDates = c => (c.joints || []).map(j => ({ j, d: fvals(c.pid + "_operative")["f_op_date__" + SL(j)] || "" }));
 const FU1_NOTE = " (minimum 3 months required)";
-/* follow-up 1 is the 3-month visit; later visits keep their numbers */
-const fuTitle = n => n === 1 ? "Post-Op 3 months" + FU1_NOTE : "Post-Op Follow-up " + n;
+/* follow-up 1 is the 3-month visit; later ones name their visit (6 months, 1 year...) and keep their numbers in storage */
+const FU_LATER = ["6 months","1 year","2 years","3 years","5 years","10 years","Other"];
+const fuVisit = (pid, n) => (forms[pid + "_postop_" + n] || {}).values ? forms[pid + "_postop_" + n].values.f_post_visit : "";
+const fuTitle = (n, vis) => n === 1 ? "Post-Op 3 months" + FU1_NOTE : vis && vis !== "Other" ? "Post-Op " + vis : "Post-Op Follow-up " + n;
 function postopSchema(pt){
   const p = "f_post_", J = pt.joints;
-  const dateSec = { title:"Date of assessment", fields:[
-    { n:p + "date", l:"Date of assessment", t:"date", hideLabel:true, trigger:true,
+  const dateSec = { title:(pt.n || 1) > 1 ? "Visit and date" : "Date of assessment", fields:((pt.n || 1) > 1 ? [ sel(p + "visit", "Which follow-up visit is this?", FU_LATER, { trigger:true }) ] : []).concat([
+    { n:p + "date", l:"Date of assessment", t:"date", hideLabel:(pt.n || 1) === 1, trigger:true,
       minDate: c => opDates(c).map(x => x.d).filter(Boolean).sort()[0] || "", minMsg:"Follow-up cannot be before the first surgery date." },
     { t:"info", fn:(v, c) => { if(!v.f_post_date) return ""; const out = opDates(c).filter(x => x.d && daysBetween(x.d, v.f_post_date) >= 0).map(x => { const d = daysBetween(x.d, v.f_post_date); return x.j.side + ": about " + (Math.round(d / 30.44 * 10) / 10) + " months (" + d + " days) after surgery"; });
       const early = (pt.n || 1) === 1 && opDates(c).some(x => x.d && daysBetween(x.d, v.f_post_date) >= 0 && daysBetween(x.d, v.f_post_date) < 91);
-      return out.length ? out.join(". ") + "." + (early ? " Follow-up 1 should be at least 3 months after surgery." : "") : "Surgery dates are entered in the operative form."; } } ] };
+      return out.length ? out.join(". ") + "." + (early ? " The 3-month visit should be at least 3 months after surgery." : "") : "Surgery dates are entered in the operative form."; } } ]) };
   const radio = j => j.joint === "TKA" ? { tint:"radio", title:"Radiographic", desc:"Measured on X-ray", fields:[
         { t:"figure" },
         num(p + "hka", "HKA Angle (°)", { step:.1, min:150, max:210 }),
@@ -609,7 +611,7 @@ function postopSchema(pt){
         sel(p + "protrusion", "Protrusion", ["Yes","No"])
       ]};
   const first = (pt.n || 1) === 1;
-  return { title:fuTitle(pt.n || 1), desc:"Follow-up scores, radiographic measurements and clinical findings" + (first ? ", and complications since the 6-week visit." : "."), steps:[
+  return { title:fuTitle(pt.n || 1, ui.form && ui.form.v ? ui.form.v.f_post_visit : fuVisit(pt.pid, pt.n || 1)), desc:"Follow-up scores, radiographic measurements and clinical findings" + (first ? ", and complications since the 6-week visit." : "."), steps:[
     { label:"Post-op assessment", sections:[ dateSec, promFor(pt, p), mergeSec(J, radio), mergeSec(J, j => j.joint === "TKA" ? tkaClinical(p) : thaClinical(p)), mergeSec(J, () => xraySec("f_post_xray", "X-ray images")) ].concat(first ? cxSections(J, "f_post_", "Any complication since the 6-week visit?") : []) }
   ]};
 }
@@ -852,7 +854,7 @@ function immediateSchema(pt){
     num("f_im_los", "Length of Stay (days)", { min:0, max:60, step:.5, ph:"e.g. 3.0" })
   ];
   const sec1 = same ? { title:"Immediate Postoperative Period", desc:"Same-day bilateral surgery: enter once for both sides.", fields: flds() }
-    : mergeSec(J, () => ({ title:"Immediate Postoperative Period", desc:"Pain management on POD1/POD2 and early mobilization", fields: flds() }));
+    : mergeSec(J, () => ({ title:"Immediate Postoperative Period", desc:"Pain scores from the day of surgery to POD2, and early mobilisation", fields: flds() }));
   return { title:"Immediate Post-Op", desc:"Immediate postoperative clinical parameters, VAS pain scores, ambulation and stay length.", steps:[
     { label:"Immediate Postoperative Period", sections:[ sec1,
       { title:"Post op analgesia used", desc:"Select all that apply", fields:[ multi("f_im_analgesia", "Post op analgesia used", ANALGESIA, { hideLabel:true }) ] },
@@ -918,9 +920,9 @@ function toast(msg){ const t = $("#toast"); t.textContent = msg; t.hidden = fals
 
 /* ---------- data ---------- */
 const SEED = [
-  { id:"1000000001", uhid:"1000000001", name:"Demo Patient A", site:"Infantry Road", dob:"1962-04-12", gender:"Male", height:165, weight:74, comorbidities:["Hypertension","Osteoporosis"], comorbidityOther:"", contra:"", contraYear:"", createdAt:"2026-08-15T10:00:00.000Z", status:"Registered", sample:true,
+  { id:"1000000001", uhid:"1000000001", name:"Demo Patient A", phone:"9800000001", pincode:"560001", email:"", site:"Infantry Road", dob:"1962-04-12", gender:"Male", height:165, weight:74, comorbidities:["Hypertension","Osteoporosis"], comorbidityOther:"", contra:"", contraYear:"", createdAt:"2026-08-15T10:00:00.000Z", status:"Registered", sample:true,
     joints:[ { jid:"1000000001-R-TKA", joint:"TKA", side:"Right", diagnosis:"Primary osteoarthritis", diagnosisGroup:"Primary OA" }, { jid:"1000000001-L-TKA", joint:"TKA", side:"Left", diagnosis:"Primary osteoarthritis", diagnosisGroup:"Primary OA" } ] },
-  { id:"1000000002", uhid:"1000000002", name:"Demo Patient B", site:"Hennur", dob:"1955-09-28", gender:"Male", height:178, weight:92, comorbidities:["Type 2 diabetes mellitus","Hypertension"], comorbidityOther:"", contra:"No", contraYear:"", createdAt:"2026-09-01T14:30:00.000Z", status:"Registered", sample:true,
+  { id:"1000000002", uhid:"1000000002", name:"Demo Patient B", phone:"9800000002", pincode:"560002", email:"", site:"Hennur", dob:"1955-09-28", gender:"Male", height:178, weight:92, comorbidities:["Type 2 diabetes mellitus","Hypertension"], comorbidityOther:"", contra:"No", contraYear:"", createdAt:"2026-09-01T14:30:00.000Z", status:"Registered", sample:true,
     joints:[ { jid:"1000000002-L-THA", joint:"THA", side:"Left", diagnosis:"AVN: steroid-induced", diagnosisGroup:"Osteonecrosis (AVN)" } ] }
 ];
 
@@ -928,7 +930,7 @@ const SEED = [
 const SPC = { client:"02f403f0-155c-425b-8c31-67ce6ee596f3", tenant:"efff7c7a-31b6-4950-a5c7-e341c44ef1a8", host:"shivaorthopaedic.sharepoint.com", site:"/sites/SPARSHArthroplastyRegistry", list:"Registry Data", scopes:["User.Read","Sites.ReadWrite.All"] };
 const SP = { on:/\.github\.io$/.test(location.hostname) && !/[?&]sp=0/.test(location.search), pca:null, acct:null, siteId:null, listId:null, snap:{}, fl:new Set(), dirty:false, busy:false, again:false, timer:null, ready:false, err:"" };
 let patients, forms;
-if(SP.on){ patients = []; forms = {}; }
+if(SP.on){ patients = []; forms = {}; const fn = document.getElementById("footnote"); if(fn) fn.textContent = "SPARSH Arthroplasty Registry · entries are saved to the hospital SharePoint site"; }
 else { patients = ls.get(KEY_P, null); if(!Array.isArray(patients)){ patients = SEED; ls.set(KEY_P, patients); }
   forms = ls.get(KEY_F, {}); if(!forms || typeof forms !== "object") forms = {}; }
 const savePatients = () => SP.on ? spQueue() : ls.set(KEY_P, patients);
@@ -949,6 +951,7 @@ function route(){
   if(SP.on && !SP.ready) return;
   if(demoOver()) return viewDemoOver();
   const h = location.hash.replace(/^#/, "") || "/patients";
+  if(ui.form && ui.form.hash && location.hash !== ui.form.hash){ leaveForm(); ui.form = null; }
   if(!signed && h !== "/login"){ location.hash = "#/login"; return; }
   const parts = h.split("/").filter(Boolean);
   closeModal();
@@ -1002,10 +1005,10 @@ function viewDemoOver(){
 
 function statusChip(s){
   s = s || "Registered";
-  const cls = /Pre-Op/.test(s) ? "" : /Immediate|Followup|Operative/.test(s) ? "green" : /Complication/.test(s) ? "amber" : "grey";
+  const cls = /Pre-Op/.test(s) ? "" : /Immediate|Followup|Operative|visit/.test(s) ? "green" : /Complication/.test(s) ? "amber" : "grey";
   return `<span class="chip ${cls}">${esc(s)}</span>`;
 }
-const searchText = p => [p.uhid, p.name, p.site, statusOf(p)].concat(p.joints.map(j => [jlab(j), JOINTS[j.joint], j.diagnosis, j.diagnosisGroup].join(" "))).join(" ").toLowerCase();
+const searchText = p => [p.uhid, p.name, p.phone, p.site, statusOf(p)].concat(p.joints.map(j => [jlab(j), JOINTS[j.joint], j.diagnosis, j.diagnosisGroup].join(" "))).join(" ").toLowerCase();
 function viewList(){
   ui.reg = null; ui.errors = {};
   const q = ui.search.trim().toLowerCase();
@@ -1019,7 +1022,7 @@ function viewList(){
       <div class="card stat"><span class="eyebrow">Post-op follow-ups complete</span><b>${post}</b></div>
     </div>
     <div class="actions"><button class="btn outline" data-act="update">Update Patient</button><a class="btn primary" href="#/patients/new" style="text-decoration:none;display:inline-grid;place-items:center">+ New Patient</a></div>
-    <input class="search" id="search" type="search" placeholder="Search by UHID, name, centre, side or joint..." value="${esc(ui.search)}" aria-label="Search patients">
+    <input class="search" id="search" type="search" placeholder="Search by UHID, name, phone, centre or joint..." value="${esc(ui.search)}" aria-label="Search patients">
     <div class="grid2" id="plist">${listCards(list)}</div>
     ${hasSample ? `<p class="muted center">Sample patients are shown for demonstration. <button class="linkbtn" data-act="clearsample">Remove sample patients</button></p>` : ""}
   </div>`, false);
@@ -1167,7 +1170,7 @@ function viewTimeline(p){
   for(let i = 1; i <= Math.max(1, cnt); i++){
     const d = fvals(p.id + "_postop_" + i).f_post_date;
     const mo = d ? p.joints.map(j => { const od = op["f_op_date__" + SL(j)], x = od ? daysBetween(od, d) : -1; return x >= 0 ? j.side + " " + (Math.round(x / 30.44 * 10) / 10) + " mo" : ""; }).filter(Boolean).join(" · ") : "";
-    fu += tlRow(p, "postop", i, fuTitle(i), d ? fmtD(d) + (mo ? " · " + mo : "") : FORM_META.postop.d);
+    fu += tlRow(p, "postop", i, fuTitle(i, fuVisit(p.id, i)), d ? fmtD(d) + (mo ? " · " + mo : "") : FORM_META.postop.d);
   }
   app.innerHTML = shell(`<div class="wrap narrow stack">
     <a class="linkbtn" href="#/patients" style="align-self:flex-start;padding-left:0">← Back to Patients List</a>
@@ -1182,7 +1185,7 @@ function viewTimeline(p){
     <h2>Patient Timeline</h2>
     <div class="legend"><span class="stt st-c">✓ Completed</span><span class="stt st-p">◐ Partially completed</span><span class="stt st-n">○ Not entered</span></div>
     ${preRows(p)}${tlRow(p, "operative")}${tlRow(p, "immediate")}${earlyRow(p, "fu2w")}${earlyRow(p, "fu6w")}${fu}
-    ${cnt >= 1 ? `<a class="btn" style="text-decoration:none;text-align:center" href="#/patients/${p.id}/forms/postop/${cnt + 1}">+ Add another follow-up</a>` : ""}
+    ${cnt >= 1 ? `<a class="btn" style="text-decoration:none;text-align:center" href="#/patients/${p.id}/forms/postop/${cnt + 1}">+ Add a later follow-up (6 months, 1 year, 2 years...)</a>` : ""}
     ${tlRow(p, "complications")}${tlRow(p, "notes")}
   </div>`, false);
 }
@@ -1227,7 +1230,7 @@ function printPatient(p){
     ${p.contra && p.contra !== "No" ? row("Earlier arthroplasty on the opposite side", p.contra.replace("Yes: ", "") + (p.contraYear ? " (" + p.contraYear + ")" : "")) : ""}</table>`;
   const pc = preCount(p); for(let i = 1; i <= pc; i++) h += pdfForm(p, "preop", i, "Pre-Op Status" + (pc > 1 ? " (assessment " + i + ")" : ""));
   h += pdfForm(p, "operative", 1, FORM_META.operative.t) + pdfForm(p, "immediate", 1, FORM_META.immediate.t) + pdfForm(p, "fu2w", 1, FORM_META.fu2w.t) + pdfForm(p, "fu6w", 1, FORM_META.fu6w.t);
-  const fc = fuCount(p); for(let i = 1; i <= fc; i++) h += pdfForm(p, "postop", i, fuTitle(i).replace(FU1_NOTE, ""));
+  const fc = fuCount(p); for(let i = 1; i <= fc; i++) h += pdfForm(p, "postop", i, fuTitle(i, fuVisit(p.id, i)).replace(FU1_NOTE, ""));
   h += pdfForm(p, "complications", 1, FORM_META.complications.t) + pdfForm(p, "notes", 1, FORM_META.notes.t);
   h += `<p class="pfoot">Confidential patient information. Saved on this device only; the registry copy stays in SharePoint.</p>`;
   $("#printout").innerHTML = h;
@@ -1244,6 +1247,7 @@ function viewForm(p, type, n){
     const saved = forms[key];
     ui.form = { key, pid:p.id, type, n:n || 1, step:0, v: saved ? JSON.parse(JSON.stringify(saved.values)) : {}, prefilled:null };
     migrateCoronal(ui.form.v);
+    if(type === "postop" && n > 1 && !saved) ui.form.v.f_post_visit = FU_LATER[Math.min(n - 2, FU_LATER.length - 2)];
     if(type === "preop"){
       if(saved && saved.sides) ui.form.v.f_pre_sides = saved.sides.slice();
       else if(!saved){ const un = uncoveredJoints(p).map(j => j.side); ui.form.v.f_pre_sides = (n > 1 && un.length ? un : p.joints.map(j => j.side)); }
@@ -1252,9 +1256,14 @@ function viewForm(p, type, n){
       const has = {}; p.joints.forEach(j => { const S = SL(j); has[S] = Object.keys(saved.values).some(k => k.endsWith("__" + S) && saved.values[k] !== "" && !(Array.isArray(saved.values[k]) && !saved.values[k].length)); });
       const hv = p.joints.map(j => has[SL(j)]); if(hv.some(Boolean) && !hv.every(Boolean)) ui.form.prefilled = has;
     }
-    ui.errors = {};
+    ui.errors = {}; ui.form.hash = location.hash; ui.form.snap = JSON.stringify(ui.form.v);
   }
   drawForm();
+}
+/* leaving a form with unsaved entries keeps them as a draft instead of losing them */
+function leaveForm(){
+  const f = ui.form; if(!f || f.snap === undefined || JSON.stringify(f.v) === f.snap) return;
+  saveForm(false); f.snap = JSON.stringify(f.v); toast("Unsaved entries kept as a draft. Open the form and tap Submit Form to finish.");
 }
 function schemaOf(f){
   ui.form = ui.form || f; const p = getP(f.pid), c = ctxOf(p); c.n = f.n; c.sel = f.v.f_pre_sides; ui.ctx = c;
@@ -1341,7 +1350,7 @@ function fieldHtml(fd, v){
       <span class="hint">${full ? "Maximum of 3 images reached. Remove one to add another." : "Images are reduced in size automatically" + (SP.on ? " and saved to SharePoint." : ".")}</span></div>`;
   }
   if(fd.t === "dyak"){
-    const ty = dyakFrom(v[fd.ext], v[fd.flx]); v[fd.n] = ty;
+    const ty = dyakFrom(v[fd.ext], v[fd.flx]); if((v[fd.n] || "") !== ty) v[fd.n] = ty;
     let g = `<span></span>` + DYAK_CAT.map(c => `<span class="ax">${c}</span>`).join("");
     for(let r = 0; r < 3; r++){ g += `<span class="ax">${DYAK_CAT[r]}</span>`; for(let c = 0; c < 3; c++){ const t = "D" + (r * 3 + c + 1); g += `<span class="dyak-cell${ty === t ? " sel" : ""}">${t}</span>`; } }
     return `<div class="field"><span class="lbl">${esc(fd.l)}</span><div class="dyak-wrap"><span class="ax dyak-ylab">rHKA at 90° flexion</span><div><span class="ax" style="display:block;margin-left:64px">rHKA in extension</span><div class="dyak">${g}</div></div></div>
@@ -1514,8 +1523,8 @@ document.addEventListener("click", ev => {
     /* forms */
     case "imgrm": { const f = ui.form, a2 = (f.v[t.dataset.f] || []).slice(); a2.splice(+t.dataset.i, 1); f.v[t.dataset.f] = a2; const y = window.scrollY; drawForm(); window.scrollTo(0, y); break; }
     case "imgview": { const id2 = (ui.form.v[t.dataset.f] || [])[+t.dataset.i]; $("#modal").innerHTML = `<div class="overlay"><div class="sheet viewer">${IMG[id2] ? `<img src="${IMG[id2]}" alt="X-ray image">` : `<p class="muted">${xrGet(ui.form.pid, id2) ? "Loading from SharePoint… close and reopen in a moment." : "Image not available on this device."}</p>`}<button class="btn" data-act="cclose">Close</button></div></div>`; document.body.style.overflow = "hidden"; break; }
-    case "fback": { const f = ui.form; if(f.step > 0){ f.step--; ui.errors = {}; drawForm(); window.scrollTo(0, 0); } else { ui.form = null; location.hash = "#/patients/" + f.pid; } break; }
-    case "fdraft": toast(saveForm(false) ? "Draft saved on this device" : "Not saved: this browser is out of storage"); break;
+    case "fback": { const f = ui.form; if(f.step > 0){ f.step--; ui.errors = {}; drawForm(); window.scrollTo(0, 0); } else { leaveForm(); ui.form = null; location.hash = "#/patients/" + f.pid; } break; }
+    case "fdraft": { const ok = saveForm(false); ui.form.snap = JSON.stringify(ui.form.v); toast(ok ? (SP.on ? "Draft saved" : "Draft saved on this device") : "Not saved: this browser is out of storage"); break; }
     case "fnext": { const f = ui.form, schema = schemaOf(f);
       if(!validateStep(schema, f.step)){ drawForm(); const b = $(".err"); if(b) b.scrollIntoView({ block:"center" }); break; }
       if(f.step < schema.steps.length - 1){ f.step++; ui.errors = {}; drawForm(); window.scrollTo(0, 0); }
