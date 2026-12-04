@@ -461,6 +461,7 @@ function migrateCoronal(v){
     const sfx = m[2] || "", dk = m[1] + "cordeg" + sfx; if(v[dk] !== undefined && v[dk] !== "") return;
     const mag = Math.abs(Number(v[m[1] + "defmag" + sfx])), has = v[m[1] + "defmag" + sfx] !== undefined && v[m[1] + "defmag" + sfx] !== "";
     if(v[k] === "Neutral") v[dk] = "0"; else if(has && (v[k] === "Varus" || v[k] === "Valgus")) v[dk] = String(v[k] === "Valgus" ? -mag : mag); });
+  Object.keys(v).forEach(k => { if(/^f_op_kneetype(__[RL])?$/.test(k) && v[k] === "Ultra-congruent (UC)") v[k] = "Cruciate-substituting / Ultra-congruent (CS/UC)"; });
 }
 const SKIN = ["Normal","Previous surgical scar","Thin / atrophic","Eczematous","Psoriatic","Venous stasis changes / varicose veins","Healed sinus or previous infection","Active infection / ulcer"];
 function eadSection(p){
@@ -740,7 +741,7 @@ function operativeSchema(pt){
     ];
     return { title:"Implant details", desc:"Size lists follow the implant system chosen", fields: tka ? sysFields.concat([
       sel("f_op_dpknee", "DePuy Synthes knee design", ["PFC Sigma","Attune","Other DePuy Synthes knee"], { trigger:true, showIf: v => v.f_op_implant === "DePuy Synthes" }),
-      sel("f_op_kneetype", "Knee type", ["Cruciate-retaining (CR)","Posterior-stabilized (PS)","Ultra-congruent (UC)","Constrained condylar (CCK)","Rotating hinge"]),
+      sel("f_op_kneetype", "Knee type", ["Cruciate-retaining (CR)","Posterior-stabilized (PS)","Cruciate-substituting / Ultra-congruent (CS/UC)","Medial pivot (MP)","Constrained condylar (CCK)","Rotating hinge"]),
       sel("f_op_fix", "Fixation", ["Cemented","Hybrid (cemented tibia, uncemented femur)","Uncemented"], { trigger:true }),
       sel("f_op_cementtype", "Type of cement", CEMENT_TYPES, { showIf: v => v.f_op_fix === "Cemented" || /^Hybrid/.test(v.f_op_fix || "") }),
       sel("f_op_bearing", "Bearing", ["Fixed bearing","Mobile bearing"]),
