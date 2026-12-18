@@ -30,6 +30,7 @@ button{cursor:pointer}
 [hidden]{display:none!important}
 
 .topbar{position:sticky;top:0;z-index:20;background:var(--card);border-bottom:3px solid var(--yellow);box-shadow:0 1px 0 var(--blue);padding:8px 16px;display:flex;align-items:center;justify-content:space-between;gap:12px}
+.trainbar{background:#fff3cd;color:#7a5200;border-bottom:1px solid #e0c060;padding:6px 16px;font-size:.85rem;font-weight:600;text-align:center}
 .brand{display:flex;align-items:center;gap:10px;min-width:0;background:none;border:0;padding:0;text-align:left}
 .logo{display:block;height:44px;width:auto}
 .logo.xl{height:72px;margin:0 auto}
@@ -928,7 +929,10 @@ const SEED = [
 ];
 
 /* ---------- SharePoint mode (used only on the hospital web address) ---------- */
-const SPC = { client:"02f403f0-155c-425b-8c31-67ce6ee596f3", tenant:"efff7c7a-31b6-4950-a5c7-e341c44ef1a8", host:"shivaorthopaedic.sharepoint.com", site:"/sites/SPARSHArthroplastyRegistry", list:"Registry Data", scopes:["User.Read","Sites.ReadWrite.All"] };
+/* fellows training: the hospital link + ?train=1 signs in as usual but saves to the separate "Training Data" list.
+   The flag is kept for this tab across the Microsoft sign-in round trip. */
+const TRAIN = (() => { const q = /[?&]train=1/.test(location.search); try{ if(q) sessionStorage.setItem("sparsh_train", "1"); else if(!/[#&](code|state|error)=/.test(location.hash)) sessionStorage.removeItem("sparsh_train"); return q || sessionStorage.getItem("sparsh_train") === "1"; }catch(e){ return q; } })();
+const SPC = { client:"02f403f0-155c-425b-8c31-67ce6ee596f3", tenant:"efff7c7a-31b6-4950-a5c7-e341c44ef1a8", host:"shivaorthopaedic.sharepoint.com", site:"/sites/SPARSHArthroplastyRegistry", list:TRAIN ? "Training Data" : "Registry Data", scopes:["User.Read","Sites.ReadWrite.All"] };
 const SP = { on:/\.github\.io$/.test(location.hostname) && !/[?&]sp=0/.test(location.search), pca:null, acct:null, siteId:null, listId:null, snap:{}, fl:new Set(), dirty:false, busy:false, again:false, timer:null, ready:false, err:"" };
 let patients, forms;
 if(SP.on){ patients = []; forms = {}; const fn = document.getElementById("footnote"); if(fn) fn.textContent = "SPARSH Arthroplasty Registry · entries are saved to the hospital SharePoint site"; }
@@ -938,9 +942,11 @@ const savePatients = () => SP.on ? spQueue() : ls.set(KEY_P, patients);
 const saveForms = () => SP.on ? spQueue() : ls.set(KEY_F, forms);
 const getP = id => patients.find(p => p.id === id);
 const pTitle = p => p.name ? `<span class="muted"><b>${esc(p.name)}</b></span>` : "";
-/* public demo / fellows training link (?sp=0 on the hospital web address) stops working after this time */
-const DEMO_END = new Date("2026-12-28T23:59:59+05:30");
-const demoOver = () => !SP.on && /\.github\.io$/.test(location.hostname) && Date.now() > DEMO_END.getTime();
+/* public demo link (?sp=0 on the hospital web address) stops working after this time */
+const DEMO_END = new Date("2026-11-06T23:59:59+05:30");
+/* fellows training link (?train=1) stops working after this time */
+const TRAIN_END = new Date("2026-12-28T23:59:59+05:30");
+const demoOver = () => /\.github\.io$/.test(location.hostname) && ((TRAIN && Date.now() > TRAIN_END.getTime()) || (!SP.on && !TRAIN && Date.now() > DEMO_END.getTime()));
 let signed = false; if(!SP.on){ try{ signed = sessionStorage.getItem(KEY_S) === "1"; }catch(e){} }
 
 /* ---------- ui state ---------- */
@@ -980,7 +986,7 @@ function shell(inner, back){
       <button class="brand" data-act="home">${LOGO}<span class="regname">Arthroplasty<br>Registry</span></button>
     </div>
     <div class="toplinks"><a class="linkbtn" href="#/patients">Patients List</a>${isOwner() ? `<button class="linkbtn" data-act="export">Export all data</button>` : ""}<button class="linkbtn" data-act="signout">Sign out</button></div>
-  </header>${inner}`;
+  </header>${TRAIN ? `<div class="trainbar">TRAINING ONLY: practice entries go to a separate training list, not the real registry. Ends 28 Dec 2026.</div>` : ""}${inner}`;
 }
 
 /* ---------- views ---------- */
@@ -999,8 +1005,8 @@ function viewLogin(){
 function viewDemoOver(){
   app.innerHTML = `<div class="wrap narrow" style="padding-top:8vh"><div class="card stack" style="border-top:4px solid var(--blue);text-align:center">
     ${LOGO.replace('class="logo"','class="logo xl"')}
-    <h1>Demo has ended</h1>
-    <p class="muted">The training period for the SPARSH Arthroplasty Registry demo is over. Thank you for testing.</p>
+    <h1>${TRAIN ? "Training has ended" : "Demo has ended"}</h1>
+    <p class="muted">${TRAIN ? "The fellows training period for the SPARSH Arthroplasty Registry is over. Please use the normal registry link for real patients." : "The trial period for the SPARSH Arthroplasty Registry demo is over. Thank you for testing."}</p>
     </div></div>`;
 }
 
@@ -1644,7 +1650,7 @@ async function spLocate(){
   try{ SP.driveUrl = (await spFetch("/sites/" + SP.siteId + "/drive?$select=webUrl")).webUrl; }catch(e){}
 }
 // X-rays are saved as files in the site's Documents library: Registry X-rays/<UHID>/<image id>.jpg
-const XR_DIR = "Registry X-rays";
+const XR_DIR = TRAIN ? "Training X-rays" : "Registry X-rays";
 const xrPath = (uhid, id) => [XR_DIR, uhid, id + ".jpg"].map(encodeURIComponent).join("/");
 const xrUrl = (uhid, id) => SP.driveUrl ? SP.driveUrl + "/" + xrPath(uhid, id) : "";
 const xrIds = r => { const out = []; Object.values((r && r.values) || {}).forEach(v => { if(Array.isArray(v)) v.forEach(x => { if(typeof x === "string" && x.indexOf("img_") === 0) out.push(x); }); }); return out; };
@@ -1744,7 +1750,7 @@ async function spExport(btn){
       url = j["@odata.nextLink"];
     }
     const blob = new Blob(["\ufeff" + rows.join("\r\n")], { type:"text/csv;charset=utf-8" });
-    const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "Registry Data " + todayStr() + ".csv";
+    const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = SPC.list + " " + todayStr() + ".csv";
     document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
     btn.textContent = "Exported " + (rows.length - 1) + " rows ✓";
   }catch(e){ btn.textContent = "Export failed: " + e.message; }
@@ -1782,7 +1788,8 @@ function viewLoginSP(msg){
     <h1>Joint replacement registry</h1>
     <p class="muted">Primary total knee and total hip arthroplasty across SPARSH centres</p>
     <button class="btn primary" id="spin" type="button">Sign in with Microsoft</button>
-    <p class="note">Use your sparshhospital.com account (or the guest account you were invited with). Entries are saved to the SPARSH Arthroplasty Registry SharePoint site.</p>
+    ${TRAIN ? `<p class="trainbar" style="margin:0">TRAINING ONLY: entries are practice data, kept apart from the real registry.</p>` : ""}
+    <p class="note">Use your sparshhospital.com account (or the guest account you were invited with). Entries are saved to the SPARSH Arthroplasty Registry SharePoint site${TRAIN ? " (Training Data list)" : ""}.</p>
     ${msg ? `<p class="err">${esc(msg)}</p>` : ""}</div></div>`;
   $("#spin").addEventListener("click", () => SP.pca.loginRedirect({ scopes:SPC.scopes }));
 }
@@ -1804,7 +1811,8 @@ document.addEventListener("visibilitychange", async () => {
   try{ await spLoad(); route(); }catch(e){}
 });
 
-if(SP.on){ Promise.race([idbLoad(), new Promise(r => setTimeout(r, 1500))]).then(spBoot, spBoot); }
+if(demoOver()) viewDemoOver();
+else if(SP.on){ Promise.race([idbLoad(), new Promise(r => setTimeout(r, 1500))]).then(spBoot, spBoot); }
 else Promise.race([idbLoad(), new Promise(r => setTimeout(r, 1500))]).then(route, route);
 </script>
 </body>
